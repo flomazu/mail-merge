@@ -1,4 +1,4 @@
-"""Write the .xlsx report and build the JSON summary."""
+"""Write the .xlsx report and count the row statuses."""
 
 from __future__ import annotations
 

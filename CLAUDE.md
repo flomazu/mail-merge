@@ -12,6 +12,20 @@ but never depend on each other.
 - Ask before adding a dependency, a new config option or a new adapter.
 - If something in SPEC.md is unclear, ask instead of assuming.
 - Plan first, then implement after approval.
+- New files, restructuring or new patterns: propose with a reason first, then wait
+  for OK.
+
+## Code style
+- Simplest structure that works: functions first; classes only for structured
+  data (dataclasses), state that belongs together (e.g. an open connection) and
+  the adapter interface.
+- A new module only for a clearly separate responsibility; no tiny files.
+- Each function has one clear purpose that its name states; it may coordinate
+  several steps, but does not mix unrelated jobs. Comments explain why, not what.
+- Every rule lives in one place. UI code may handle what exists only in the UI
+  (showing, hiding, enabling elements); it never re-implements validation or
+  business logic that lives elsewhere.
+- UI text only where the user needs it; neutral, formal wording.
 
 ## Structure
 ```
@@ -77,3 +91,4 @@ variants/             # optional: non-Python variants (e.g. power-automate/)
 ## README (English)
 Problem → Before/after (time saved) → Quickstart (as few commands as needed) → Config →
 Input/output → Variants → Limitations → Possible extensions → Dependencies and licenses.
+Keep it short: no repetition, no tutorial-style explanations of standard tools.
