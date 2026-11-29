@@ -16,6 +16,10 @@ from mail_merge.config import ConfigError
 GREETING = "greeting"
 _PLACEHOLDER = re.compile(r"\{([^{}\r\n]+)\}")
 
+# Reasons returned by placeholder_problems.
+UNKNOWN_COLUMN = "unknown_column"
+NOT_IN_BCC = "not_in_bcc"
+
 
 def load_template(path: Path) -> str:
     """Return the template text. From .docx only the plain text is used."""
@@ -32,6 +36,22 @@ def load_template(path: Path) -> str:
 def placeholders(text: str) -> set[str]:
     """Names of all placeholders used in a text."""
     return {match.strip() for match in _PLACEHOLDER.findall(text)}
+
+
+def placeholder_problems(
+    text: str, columns: list[str], mode: str, greeting: str = ""
+) -> dict[str, str]:
+    """Placeholders that cannot be filled, mapped to the reason.
+
+    The one place for this rule: the run checks it before sending, the web form
+    uses it for its live check. In bcc mode everyone gets the same email, so every
+    placeholder except {greeting} is a problem. Otherwise each placeholder in the
+    text and in the greeting pattern needs a column in the list.
+    """
+    if mode == "bcc":
+        return {name: NOT_IN_BCC for name in placeholders(text) - {GREETING}}
+    needed = (placeholders(text) | placeholders(greeting)) - {GREETING}
+    return {name: UNKNOWN_COLUMN for name in needed if name not in columns}
 
 
 def fill(text: str, values: dict[str, str]) -> str:

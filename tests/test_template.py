@@ -1,4 +1,12 @@
-from mail_merge.template import build_greeting, fill, load_template, placeholders
+from mail_merge.template import (
+    NOT_IN_BCC,
+    UNKNOWN_COLUMN,
+    build_greeting,
+    fill,
+    load_template,
+    placeholder_problems,
+    placeholders,
+)
 
 FALLBACK = "Sehr geehrte Damen und Herren,"
 
@@ -31,3 +39,28 @@ def test_greeting_falls_back_when_value_is_empty():
 
 def test_greeting_falls_back_without_pattern():
     assert build_greeting("", FALLBACK, {"Name": "Anna"}) == FALLBACK
+
+
+COLUMNS = ["E-Mail", "Name", "Firma"]
+
+
+def test_no_problems_when_every_placeholder_has_a_column():
+    text = "{greeting}\nEinladung für {Firma}"
+    assert placeholder_problems(text, COLUMNS, "individual", "Guten Tag {Name},") == {}
+
+
+def test_unknown_placeholder_in_text():
+    assert placeholder_problems("für {Firm}", COLUMNS, "individual") == {"Firm": UNKNOWN_COLUMN}
+
+
+def test_greeting_pattern_needs_its_column():
+    problems = placeholder_problems("{greeting}", ["E-Mail"], "individual", "Guten Tag {Name},")
+    assert problems == {"Name": UNKNOWN_COLUMN}
+
+
+def test_bcc_allows_only_greeting():
+    text = "{greeting}\nfür {Firma} und {Firm}"
+    assert placeholder_problems(text, COLUMNS, "bcc", "Guten Tag {Name},") == {
+        "Firma": NOT_IN_BCC,
+        "Firm": NOT_IN_BCC,
+    }
