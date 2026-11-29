@@ -25,15 +25,12 @@ def read_sent(path: Path) -> set[str]:
         }
 
 
-class SendLog:
-    def __init__(self, path: Path):
-        self.path = path
-
-    def append(self, email: str) -> None:
-        new_file = not self.path.is_file()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8", newline="") as handle:
-            writer = csv.writer(handle)
-            if new_file:
-                writer.writerow(HEADER)
-            writer.writerow([email, datetime.now().astimezone().isoformat(timespec="seconds")])
+def append_sent(path: Path, email: str) -> None:
+    """Add one sent address with the current time; creates the log if needed."""
+    new_file = not path.is_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        if new_file:
+            writer.writerow(HEADER)
+        writer.writerow([email, datetime.now().astimezone().isoformat(timespec="seconds")])

@@ -6,6 +6,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from mail_merge.adapters.base import Mailer
@@ -14,7 +15,7 @@ from mail_merge.config import Config, ConfigError
 from mail_merge.precheck import OK, SKIPPED, RowResult, precheck
 from mail_merge.reader import read_rows
 from mail_merge.report import counts, report_path, write_report
-from mail_merge.sendlog import SendLog, read_sent
+from mail_merge.sendlog import append_sent, read_sent
 from mail_merge.template import GREETING, load_template, placeholders
 
 log = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ def run(config: Config, execute: bool = False, mailer: Mailer | None = None) -> 
     if execute:
         if mailer is None:
             raise ValueError("A mailer is required to send.")
-        _send(drafts, mailer, SendLog(config.send_log), config.smtp.pause_seconds)
+        _send(drafts, mailer, config.send_log, config.smtp.pause_seconds)
     else:
         for r in ready:
             r.status = WOULD_SEND
@@ -115,7 +116,7 @@ def _required_columns(config: Config, headers: list[str], body: str) -> set[str]
     return columns
 
 
-def _send(drafts: list[Draft], mailer: Mailer, send_log: SendLog, pause: float) -> None:
+def _send(drafts: list[Draft], mailer: Mailer, send_log: Path, pause: float) -> None:
     if not drafts:
         log.info("Nothing to send.")
         return
@@ -136,7 +137,7 @@ def _send(drafts: list[Draft], mailer: Mailer, send_log: SendLog, pause: float) 
                     r.status, r.reason = FAILED, f"refused by server: {refused[r.email]}"
                     log.error("Refused: %s (%s)", r.email, refused[r.email])
                 else:
-                    send_log.append(r.email)
+                    append_sent(send_log, r.email)
                     r.status = SENT
             log.info("Sent email %d of %d (%d recipient(s))", index + 1, len(drafts),
                      len(draft.recipients))
