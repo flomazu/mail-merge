@@ -26,6 +26,9 @@ but never depend on each other.
   (showing, hiding, enabling elements); it never re-implements validation or
   business logic that lives elsewhere.
 - UI text only where the user needs it; neutral, formal wording.
+- Code, file and folder names, and docs in English; UI text in the end users'
+  language.
+- Markdown: one sentence per line, no hard wrapping (keeps diffs to whole sentences).
 
 ## Structure
 ```

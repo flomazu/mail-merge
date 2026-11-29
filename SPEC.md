@@ -78,12 +78,66 @@ on changes that break readers; the README lists its fields.
 ## Runtime
 Python 3.11 or newer for pip installs. The Docker image uses Python 3.14.
 
+## Web form (optional, v1.1)
+A browser form for end users on top of the same core (`run.run`); no second
+implementation of any rule. Optional extra `mail-merge[web]` (Flask), started
+with `mail-merge-web --setup <folder> [--host 127.0.0.1] [--port 8000]`.
+Credentials come from environment variables; a `.env` file only via `--env-file`.
+
+Setup folder (prepared by whoever runs the form; end users never see it):
+```
+setup/
+├── templates/<name>/template.yaml + text.txt
+└── mailings/<name>/mailing.yaml + text.txt + recipient list + attachment
+                    + send_log.csv + reports/
+```
+- A template is a normal config without input file and attachment; its text
+  has no `{greeting}` line. The folder name is the template's name.
+- A mailing is created from a template. The folder name is the mailing's name
+  (characters not allowed in Windows folder names are rejected with a clear
+  message); it can be renamed in the form. `mailing.yaml` uses relative paths
+  only, so renaming the folder by hand is safe. The form writes `{greeting}`
+  in front of the text it saves.
+
+Pages:
+1. Start: create a mailing from a template (with a preview of subject, first
+   lines and mode) or open an existing one (list with status).
+2. Edit: recipient list (download a sample with the columns the template needs,
+   upload `.xlsx` / `.csv`, download the current one), mode, subject, text,
+   attachment (upload, download, remove). The text part is disabled until a
+   list exists. Placeholders = columns of the uploaded list, insertable by
+   click; a live check marks unknown placeholders and, in bcc mode, every
+   placeholder. After a new list upload, missing columns that the text uses
+   are named. "Save" stores everything; "Check" saves, then runs the dry run.
+   If the check cannot run, the reason is shown on this page.
+3. Check result (read-only): counts, skipped rows with reason, preview of the
+   first email, report download; "Approve and send".
+4. Done: result and report.
+
+Rules:
+- Sending only what was checked: the check result carries a checksum of
+  config, text, list and attachment; sending is refused (back to Edit, with a
+  message) if it changed.
+- One send per mailing at a time; the send log prevents duplicates as in the CLI.
+- Uploads: list `.xlsx` / `.csv`; attachment `.pdf .docx .xlsx .pptx .jpg .png
+  .txt`, at most 10 MB. These limits apply to the form only.
+- Each send stores a copy of the text in `reports/` with the report's
+  timestamp; if the current text differs from the last sent one, Edit and
+  Check say so.
+- The placeholder rule used by the live check and by `run.run` is one public
+  core function.
+- Runs on the own machine or a trusted internal network: no login, no HTTPS,
+  Flask's built-in server.
+
 ## Done when
 - Dry run and sending to a local test SMTP server work with the files in examples/.
 - Both modes and the pre-check are covered by tests; tests pass in GitHub Actions.
 - Dockerfile builds and runs the same CLI.
 - README is complete.
+- v1.1: the web form works end to end with the files in `examples/web/`
+  (Flask test client and a local test SMTP server); a second Docker target
+  `web` builds and serves the form.
 
 ## Not in v1
 HTML emails, personalised attachments per recipient, Outlook or Microsoft Graph
-adapter, GUI, scheduling.
+adapter, scheduling. Web form: login, HTTPS, saving a mailing as a template.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mail-merge"
-version = "1.0.0"
+dynamic = ["version"]  # read from mail_merge/__init__.py, see [tool.setuptools.dynamic]
 description = "Send one prepared email text to all recipients in an Excel/CSV list."
 readme = "README.md"
 license = "MIT"
@@ -16,13 +16,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+web = [
+    "flask>=3.1",
+]
 dev = [
     "pytest>=8.0",
     "aiosmtpd>=1.4",
+    "flask>=3.1",
 ]
 
 [project.scripts]
 mail-merge = "mail_merge.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "mail_merge.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
