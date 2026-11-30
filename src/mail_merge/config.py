@@ -95,13 +95,7 @@ def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> Co
         if "input_file" in overrides
         else resolve(_require(inp, "file", "input"))
     )
-    input_settings = InputSettings(
-        file=input_file,
-        sheet=inp.get("sheet"),
-        header_row=_positive_int(inp.get("header_row", 1), "input.header_row"),
-        csv_delimiter=str(inp.get("csv_delimiter", ";")),
-        encoding=str(inp.get("encoding", "utf-8-sig")),
-    )
+    input_settings = parse_input(inp, input_file)
 
     mode = overrides.get("mode", mail.get("mode", "individual"))
     if mode not in MODES:
@@ -153,6 +147,17 @@ def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> Co
         smtp=smtp_settings,
         output_dir=output_dir,
         send_log=send_log,
+    )
+
+
+def parse_input(section: dict, file: Path) -> InputSettings:
+    """The `input` section with its defaults. Also used to read a list on its own."""
+    return InputSettings(
+        file=file,
+        sheet=section.get("sheet"),
+        header_row=_positive_int(section.get("header_row", 1), "input.header_row"),
+        csv_delimiter=str(section.get("csv_delimiter", ";")),
+        encoding=str(section.get("encoding", "utf-8-sig")),
     )
 
 

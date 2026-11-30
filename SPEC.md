@@ -68,15 +68,16 @@ The Docker image uses Python 3.14.
 
 ## Web form (optional, v1.1)
 A browser form for end users on top of the same core (`run.run`); no second implementation of any rule.
-Optional extra `mail-merge[web]` (Flask), started with `mail-merge-web --setup <folder> [--host 127.0.0.1] [--port 8000]`.
+Optional extra `mail-merge[web]` (Flask), started with `mail-merge-web --templates <folder> --mailings <folder> [--host 127.0.0.1] [--port 8000]`.
+`--setup <folder>` is a shortcut for `<folder>/templates` and `<folder>/mailings`; `--templates` or `--mailings` given as well override that part.
+The form logs both folders it uses at start.
 Credentials come from environment variables; a `.env` file only via `--env-file`.
 
-Setup folder (prepared by whoever runs the form; end users never see it):
+Two folders, which may lie in different places (e.g. templates where only the administrator has access, mailings on a share the end users can open):
 ```
-setup/
-├── templates/<name>/template.yaml + text.txt
-└── mailings/<name>/mailing.yaml + text.txt + recipient list + attachment
-                    + send_log.csv + reports/
+<templates>/<name>/template.yaml + text.txt
+<mailings>/<name>/mailing.yaml + text.txt + recipient list + attachment
+                 + send_log.csv + reports/
 ```
 - A template is a normal config without input file and attachment; its text has no `{greeting}` line.
   The folder name is the template's name.
