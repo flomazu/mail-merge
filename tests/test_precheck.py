@@ -1,7 +1,16 @@
 import pytest
 
 from mail_merge.config import InputSettings
-from mail_merge.precheck import ALREADY_SENT, OK, SKIPPED, is_valid_email, precheck
+from mail_merge.precheck import (
+    ALREADY_SENT,
+    DUPLICATE,
+    INVALID_EMAIL,
+    MISSING_VALUE,
+    OK,
+    SKIPPED,
+    is_valid_email,
+    precheck,
+)
 from mail_merge.reader import read_rows
 
 
@@ -21,6 +30,14 @@ def test_example_rows(rows):
     assert results[5].reason == "invalid email format"
     assert results[6].reason == "duplicate address (first in row 2)"
     assert results[7].reason == "missing value for Firma"
+
+
+def test_skipped_rows_carry_a_code_and_detail(rows):
+    results = by_row(precheck(rows, "E-Mail", {"Firma"}, set()))
+    assert (results[5].code, results[5].detail) == (INVALID_EMAIL, "")
+    assert (results[6].code, results[6].detail) == (DUPLICATE, "2")
+    assert (results[7].code, results[7].detail) == (MISSING_VALUE, "Firma")
+    assert results[2].code == ""
 
 
 def test_empty_name_is_not_a_missing_value(rows):

@@ -1,0 +1,163 @@
+"""Flask app of the web form: pages and form actions only.
+
+Every rule lives in mailing.py or in the core; this module turns requests into
+calls and results into pages.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+from pathlib import Path
+
+from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
+
+from mail_merge.template import GREETING, placeholders
+from mail_merge.web import mailing as m
+
+log = logging.getLogger(__name__)
+
+# Upper limit for one request, so nobody can fill the disk; the 10 MB attachment
+# rule itself is in mailing.py.
+MAX_REQUEST_MB = 25
+
+
+def create_app(templates: Path, mailings: Path) -> Flask:
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_MB * 1024 * 1024
+    mailings.mkdir(parents=True, exist_ok=True)
+
+    def start_page(error: str | None = None, name: str = "", status: int = 200):
+        page = render_template(
+            "start.html",
+            templates=m.list_templates(templates),
+            mailings=m.list_mailings(mailings),
+            error=error,
+            name=name,
+        )
+        return page, status
+
+    def edit_page(name: str, error: str | None = None, notice: str | None = None,
+                  where: str = "actions", status: int = 200):
+        mailing = m.open_mailing(mailings, name)
+        return render_template(
+            "edit.html",
+            mailing=mailing,
+            used=placeholder_status(name, mailing.mode, mailing.subject, mailing.body),
+            error=error,
+            notice=notice,
+            where=where,
+            list_types=m.LIST_TYPES,
+            attachment_types=m.ATTACHMENT_TYPES,
+            max_attachment_mb=m.MAX_ATTACHMENT_MB,
+        ), status
+
+    def placeholder_status(name: str, mode: str, subject: str, body: str) -> list[tuple[str, str | None]]:
+        """Each placeholder in use (plus those the greeting needs) with its problem, if any."""
+        if m.open_mailing(mailings, name).list_rows is None:
+            return []
+        problems = m.problem_texts(m.check_placeholders(mailings, name, mode, subject, body))
+        used = placeholders(subject + "\n" + body) - {GREETING}
+        return [(p, problems.get(p)) for p in sorted(used | set(problems))]
+
+    @app.errorhandler(m.MailingError)
+    def unknown_mailing(exc: m.MailingError):
+        return start_page(error=str(exc), status=404)
+
+    @app.errorhandler(413)
+    def too_large(_exc):
+        return start_page(error=f"Die Datei ist zu groß (höchstens {MAX_REQUEST_MB} MB).", status=413)
+
+    @app.get("/")
+    def start():
+        return start_page()
+
+    @app.post("/")
+    def create():
+        try:
+            name = m.create_mailing(templates, mailings, request.form["template"], request.form["name"])
+        except m.MailingError as exc:
+            return start_page(error=str(exc), name=request.form["name"], status=400)
+        return redirect(url_for("edit", name=name))
+
+    @app.get("/m/<name>")
+    def edit(name: str):
+        return edit_page(name, notice=request.args.get("notice"), where=request.args.get("where", "actions"))
+
+    @app.post("/m/<name>")
+    def edit_action(name: str):
+        """One form: text fields are saved first, then the chosen action runs."""
+        form, files = request.form, request.files
+        action = form.get("action", "save")
+        where = {"list": "list", "attachment": "attachment", "remove_attachment": "attachment",
+                 "rename": "title"}.get(action, "actions")
+        try:
+            # The text fields are only sent once a recipient list exists.
+            if "subject" in form:
+                m.save_mailing(mailings, name, form["mode"], form["subject"], form["body"])
+            notice = "Gespeichert."
+            if action == "list":
+                upload = files["list"]
+                missing = m.save_list(mailings, name, upload.filename, upload.read())
+                notice = "Empfängerliste hochgeladen."
+                if missing:
+                    notice += (" Diese Spalten fehlen in der neuen Empfängerliste, werden aber im Text "
+                               f"verwendet: {', '.join(missing)}.")
+            elif action == "attachment":
+                upload = files["attachment"]
+                m.save_attachment(mailings, name, upload.filename, upload.read())
+                notice = "Anhang gespeichert."
+            elif action == "remove_attachment":
+                m.remove_attachment(mailings, name)
+                notice = "Anhang entfernt."
+            elif action == "rename":
+                name = m.rename_mailing(mailings, name, form["new_name"])
+                notice = "Umbenannt."
+            elif action == "check":
+                result, checked = m.dry_run(mailings, name)
+                return render_template(
+                    "check.html",
+                    mailing=m.open_mailing(mailings, name),
+                    result=result,
+                    skipped=[(r, m.skip_text(r)) for r in result.rows if r.status == "skipped"],
+                    preview=m.preview(result),
+                    checked=checked,
+                    report_name=Path(result.summary["report"]).name,
+                )
+        except m.MailingError as exc:
+            error = f"Die Prüfung kann nicht durchgeführt werden: {exc}" if action == "check" else str(exc)
+            return edit_page(name, error=error, where=where, status=400)
+        return redirect(url_for("edit", name=name, notice=notice, where=where))
+
+    @app.post("/m/<name>/send")
+    def send(name: str):
+        try:
+            result = m.send(mailings, name, request.form["checked"])
+        except m.MailingError as exc:
+            return edit_page(name, error=str(exc), status=409)
+        except Exception as exc:  # technical, e.g. mail server unreachable
+            log.exception("Sending %s failed", name)
+            return edit_page(name, error=f"Der Versand ist fehlgeschlagen: {exc}", status=500)
+        return render_template("done.html", mailing=m.open_mailing(mailings, name), result=result,
+                               report_name=Path(result.summary["report"]).name)
+
+    @app.post("/m/<name>/placeholders")
+    def live_check(name: str):
+        data = request.get_json()
+        status = placeholder_status(name, data["mode"], data["subject"], data["body"])
+        return jsonify([{"name": p, "problem": problem} for p, problem in status])
+
+    @app.get("/m/<name>/sample.xlsx")
+    def sample(name: str):
+        return send_file(io.BytesIO(m.sample_list(mailings, name)), as_attachment=True,
+                         download_name=f"Empfängerliste {name}.xlsx")
+
+    @app.get("/m/<name>/file/<which>")
+    def download(name: str, which: str):
+        return send_file(m.file_path(mailings, name, which), as_attachment=True)
+
+    @app.get("/m/<name>/reports/<filename>")
+    def report(name: str, filename: str):
+        return send_file(m.report_path(mailings, name, filename), as_attachment=True)
+
+    return app

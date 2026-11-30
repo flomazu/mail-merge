@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Gesendet: {{ mailing.name }} – Serienmail{% endblock %}
+{% block content %}
+{% set counts = result.summary.counts %}
+<h1>Gesendet: {{ mailing.name }}</h1>
+<div class="note ok">
+  <b>{{ counts.sent }} Empfänger angeschrieben.</b>
+  Insgesamt haben jetzt {{ mailing.sent }} Empfänger diese E-Mail erhalten.
+  Wer sie bereits erhalten hat, erhält sie bei einem weiteren Versand nicht noch einmal.
+</div>
+{% if counts.failed %}
+<div class="note err">{{ counts.failed }} Empfänger konnten nicht angeschrieben werden. Details im Report; ein weiterer Versand versucht es erneut.</div>
+{% endif %}
+<div class="actions">
+  <a class="btn secondary" href="{{ url_for('report', name=mailing.name, filename=report_name) }}">Report herunterladen</a>
+  <a class="btn secondary" href="{{ url_for('edit', name=mailing.name) }}">Zum Mailing</a>
+  <a class="btn secondary" href="{{ url_for('start') }}">Zu allen Mailings</a>
+</div>
+{% endblock %}

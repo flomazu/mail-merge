@@ -33,6 +33,7 @@ SHOW_FIRST = 5
 class RunResult:
     summary: dict[str, Any]
     exit_code: int
+    rows: list[RowResult]  # every row with status and reason, as in the report
 
 
 def run(config: Config, execute: bool = False, mailer: Mailer | None = None) -> RunResult:
@@ -85,7 +86,7 @@ def run(config: Config, execute: bool = False, mailer: Mailer | None = None) -> 
         "send_log": str(config.send_log),
         "exit_code": exit_code,
     }
-    return RunResult(summary, exit_code)
+    return RunResult(summary, exit_code, results)
 
 
 def _required_columns(config: Config, headers: list[str], body: str) -> set[str]:

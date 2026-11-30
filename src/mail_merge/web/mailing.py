@@ -18,8 +18,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import os
 import threading
 from dataclasses import dataclass, replace
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -27,7 +30,9 @@ import yaml
 from openpyxl import Workbook
 
 from mail_merge.adapters.base import Mailer
+from mail_merge.adapters.smtp import SmtpMailer
 from mail_merge.config import MODES, Config, ConfigError, load_config, parse_input
+from mail_merge.precheck import DUPLICATE, EMPTY_EMAIL, INVALID_EMAIL, MISSING_VALUE, RowResult
 from mail_merge.reader import read_rows
 from mail_merge.run import RunResult, run
 from mail_merge.sendlog import read_sent
@@ -82,6 +87,7 @@ class Mailing:
     body: str  # without the greeting line
     greeting: str
     greeting_fallback: str
+    email_column: str
     sample_columns: list[str]  # columns of the sample list to download
     list_rows: int | None  # None while no list is uploaded
     columns: list[str]  # columns of the uploaded list
@@ -129,6 +135,7 @@ def open_mailing(mailings: Path, name: str) -> Mailing:
         body=body,
         greeting=mail.get("greeting", ""),
         greeting_fallback=mail.get("greeting_fallback", ""),
+        email_column=raw["columns"]["email"],
         sample_columns=_sample_columns(raw, mail.get("subject", "") + "\n" + body),
         list_rows=rows,
         columns=columns,
@@ -150,6 +157,51 @@ def file_path(mailings: Path, name: str, which: str) -> Path:
     if path is None or not path.is_file():
         raise MailingError("Die Datei ist nicht vorhanden.")
     return path
+
+
+def report_path(mailings: Path, name: str, filename: str) -> Path:
+    """A file in the mailing's reports folder; only plain file names are accepted."""
+    path = _mailing_folder(mailings, name) / REPORTS / filename
+    if Path(filename).name != filename or not path.is_file():
+        raise MailingError("Die Datei ist nicht vorhanden.")
+    return path
+
+
+def preview(result: RunResult) -> dict[str, str] | None:
+    """Recipient, subject, attachment and text of the first email of a dry run."""
+    if not result.summary.get("preview"):
+        return None
+    message = BytesParser(policy=policy.default).parsebytes(
+        Path(result.summary["preview"]).read_bytes()
+    )
+    recipients = message["Bcc"] or message["To"]
+    attachments = [part.get_filename() for part in message.iter_attachments()]
+    return {
+        "to": f"{message['To']} (BCC: {recipients})" if message["Bcc"] else str(recipients),
+        "subject": str(message["Subject"]),
+        "attachment": ", ".join(attachments),
+        "body": message.get_body(preferencelist=("plain",)).get_content(),
+    }
+
+
+def skip_text(row: RowResult) -> str:
+    """German text for why the core skipped a row (the report keeps the English one)."""
+    texts = {
+        EMPTY_EMAIL: "E-Mail-Adresse fehlt",
+        INVALID_EMAIL: "ungültige E-Mail-Adresse",
+        DUPLICATE: f"doppelt in der Empfängerliste (zuerst in Zeile {row.detail})",
+        MISSING_VALUE: f"fehlender Wert: {row.detail}",
+    }
+    return texts.get(row.code, row.reason)
+
+
+def problem_texts(problems: dict[str, str]) -> dict[str, str]:
+    """German text for each reason returned by the core's placeholder rule."""
+    reasons = {
+        UNKNOWN_COLUMN: "keine Spalte mit diesem Namen in der Empfängerliste",
+        NOT_IN_BCC: "bei „Eine E-Mail an alle“ nicht möglich",
+    }
+    return {name: reasons[reason] for name, reason in sorted(problems.items())}
 
 
 def sample_list(mailings: Path, name: str) -> bytes:
@@ -295,13 +347,19 @@ def dry_run(mailings: Path, name: str) -> tuple[RunResult, str]:
     return result, checksum(folder)
 
 
-def send(mailings: Path, name: str, checked: str, mailer: Mailer) -> RunResult:
-    """Send what was checked. Refuses if anything changed since the check."""
+def send(mailings: Path, name: str, checked: str, mailer: Mailer | None = None) -> RunResult:
+    """Send what was checked. Refuses if anything changed since the check.
+
+    Without a mailer, SMTP is used with SMTP_USER / SMTP_PASSWORD from the environment.
+    """
     folder = _mailing_folder(mailings, name)
     with _not_busy(folder, "Das Mailing wird bereits gesendet."):
         if checksum(folder) != checked:
             raise MailingError("Das Mailing wurde nach der Prüfung geändert. Bitte erneut prüfen.")
-        result = run(_config(folder), execute=True, mailer=mailer)
+        config = _config(folder)
+        if mailer is None:
+            mailer = SmtpMailer(config.smtp, os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASSWORD"))
+        result = run(config, execute=True, mailer=mailer)
         # Keep the text that was sent next to its report, e.g. report_..._sent.txt.
         report = Path(result.summary["report"])
         (report.with_suffix(".txt")).write_bytes((folder / TEXT_FILE).read_bytes())
@@ -336,11 +394,7 @@ def _ready_to_run(mailings: Path, name: str) -> None:
 
 
 def _problem_text(problems: dict[str, str]) -> str:
-    reasons = {
-        UNKNOWN_COLUMN: "keine Spalte mit diesem Namen in der Empfängerliste",
-        NOT_IN_BCC: "bei „Eine E-Mail an alle“ nicht möglich",
-    }
-    return "; ".join(f"{{{name}}}: {reasons[reason]}" for name, reason in sorted(problems.items()))
+    return "; ".join(f"{{{name}}}: {text}" for name, text in problem_texts(problems).items())
 
 
 def _config(folder: Path) -> Config:
