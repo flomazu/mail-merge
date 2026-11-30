@@ -23,7 +23,7 @@ log = logging.getLogger("mail_merge")
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    _setup_logging()
+    setup_logging()
     load_env_file(Path(args.env_file))
 
     try:
@@ -73,7 +73,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _setup_logging() -> None:
+def setup_logging() -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(levelname)-7s %(message)s"))
     root = logging.getLogger("mail_merge")

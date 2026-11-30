@@ -9,7 +9,7 @@ import shutil
 import pytest
 import yaml
 
-from mail_merge.web.app import create_app
+from mail_merge.web.app import create_app, main
 
 from conftest import EXAMPLES
 
@@ -154,3 +154,43 @@ def test_unknown_mailing_shows_the_start_page(client):
     response = client.get("/m/Gibt%20es%20nicht")
     assert response.status_code == 404
     assert "gibt es nicht" in text(response)
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Run main() without starting a server; returns what create_app and run got."""
+    calls = {}
+    import mail_merge.web.app as web_app
+
+    class FakeApp:
+        def run(self, host, port):
+            calls.update(host=host, port=port)
+
+    def fake_create_app(templates, mailings):
+        calls.update(templates=templates, mailings=mailings)
+        return FakeApp()
+
+    monkeypatch.setattr(web_app, "create_app", fake_create_app)
+    return calls
+
+
+def test_start_with_setup_folder(tmp_path, started):
+    (tmp_path / "templates").mkdir()
+    main(["--setup", str(tmp_path)])
+    assert started == {"templates": tmp_path / "templates", "mailings": tmp_path / "mailings",
+                       "host": "127.0.0.1", "port": 8000}
+
+
+def test_single_folder_overrides_setup(tmp_path, started):
+    (tmp_path / "templates").mkdir()
+    main(["--setup", str(tmp_path), "--mailings", str(tmp_path / "share"), "--port", "8080"])
+    assert started["templates"] == tmp_path / "templates"
+    assert started["mailings"] == tmp_path / "share"
+    assert started["port"] == 8080
+
+
+@pytest.mark.parametrize("args", [[], ["--templates", "x"], ["--setup", "does-not-exist"]])
+def test_start_needs_existing_folders(args, started):
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2

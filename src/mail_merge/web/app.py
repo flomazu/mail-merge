@@ -1,4 +1,4 @@
-"""Flask app of the web form: pages and form actions only.
+"""Flask app of the web form: pages and form actions only, plus the start command.
 
 Every rule lives in mailing.py or in the core; this module turns requests into
 calls and results into pages.
@@ -6,12 +6,14 @@ calls and results into pages.
 
 from __future__ import annotations
 
+import argparse
 import io
 import logging
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 
+from mail_merge.cli import load_env_file, setup_logging
 from mail_merge.template import GREETING, placeholders
 from mail_merge.web import mailing as m
 
@@ -161,3 +163,44 @@ def create_app(templates: Path, mailings: Path) -> Flask:
         return send_file(m.report_path(mailings, name, filename), as_attachment=True)
 
     return app
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Start the form: `mail-merge-web --setup <folder>` or `--templates ... --mailings ...`."""
+    args = _parser().parse_args(argv)
+    setup_logging()
+    if args.env_file:
+        load_env_file(Path(args.env_file))
+    templates, mailings = _folders(args)
+    log.info("Templates: %s", templates.resolve())
+    log.info("Mailings:  %s", mailings.resolve())
+    log.info("Form: http://%s:%d", args.host, args.port)
+    create_app(templates, mailings).run(host=args.host, port=args.port)
+
+
+def _folders(args: argparse.Namespace) -> tuple[Path, Path]:
+    """--templates / --mailings win over the folders inside --setup."""
+    setup = Path(args.setup) if args.setup else None
+    templates = Path(args.templates) if args.templates else setup and setup / "templates"
+    mailings = Path(args.mailings) if args.mailings else setup and setup / "mailings"
+    if templates is None or mailings is None:
+        _parser().error("give --setup, or both --templates and --mailings")
+    if not templates.is_dir():
+        _parser().error(f"templates folder not found: {templates}")
+    return templates, mailings
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="mail-merge-web",
+        description="Web form for mail-merge. Run it on your own machine or in a trusted "
+        "internal network only: no login, no HTTPS.",
+    )
+    parser.add_argument("--setup", help="folder containing templates/ and mailings/")
+    parser.add_argument("--templates", help="folder with the mailing templates (overrides --setup)")
+    parser.add_argument("--mailings", help="folder for the mailings (overrides --setup)")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="address to listen on (default 127.0.0.1 = this machine only)")
+    parser.add_argument("--port", type=int, default=8000, help="port (default 8000)")
+    parser.add_argument("--env-file", help="file with SMTP_USER/SMTP_PASSWORD (optional)")
+    return parser

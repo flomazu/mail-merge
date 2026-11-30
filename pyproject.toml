@@ -27,6 +27,7 @@ dev = [
 
 [project.scripts]
 mail-merge = "mail_merge.cli:main"
+mail-merge-web = "mail_merge.web.app:main"  # needs the "web" extra
 
 [tool.setuptools.dynamic]
 version = {attr = "mail_merge.__version__"}
