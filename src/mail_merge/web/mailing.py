@@ -266,6 +266,10 @@ def placeholder_status(
 
 def create_mailing(templates: Path, mailings: Path, template: str, name: str) -> str:
     """New mailing folder with mailing.yaml and text.txt copied from the template."""
+    # Only names offered in the form: the value comes from the browser and must not
+    # become a path elsewhere (e.g. "..\\x" or a network share with its own SMTP server).
+    if template not in {t.name for t in list_templates(templates)}:
+        raise MailingError("Diese Vorlage gibt es nicht.")
     name = _valid_name(name)
     folder = mailings / name
     if folder.exists():

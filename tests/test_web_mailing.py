@@ -268,3 +268,10 @@ def test_no_second_send_or_rename_while_sending(mailings, kundentag, monkeypatch
         m.send(mailings, kundentag, checked)
     with pytest.raises(m.MailingError, match="gerade gesendet"):
         m.rename_mailing(mailings, kundentag, "Anders")
+
+
+@pytest.mark.parametrize("template", ["..", "../templates/Kundentag", "..\\x", "/etc", "\\\\server\\share\\t"])
+def test_only_offered_templates_can_be_used(templates, mailings, template):
+    with pytest.raises(m.MailingError, match="Vorlage gibt es nicht"):
+        m.create_mailing(templates, mailings, template, "Versuch")
+    assert not (mailings / "Versuch").exists()

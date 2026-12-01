@@ -174,6 +174,7 @@ docker run --rm -v "$PWD/examples:/data" --env-file .env mail-merge --config con
 - In bcc mode the visible To address does not receive a copy.
 - Web form: run it on your own machine or in a trusted internal network only, never exposed to the internet.
   It has no login and no HTTPS, so anyone who can reach the page can send.
+  Requests from other websites are rejected; with `--host 0.0.0.0` (and in Docker) the host names the form answers to are not restricted.
 - Web form: uploads are not virus-scanned by the tool; this relies on the endpoint protection and the mail servers.
 - Web form: one SMTP account for all templates.
 

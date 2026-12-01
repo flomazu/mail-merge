@@ -23,10 +23,31 @@ log = logging.getLogger(__name__)
 MAX_REQUEST_MB = 25
 
 
-def create_app(templates: Path, mailings: Path) -> Flask:
+def create_app(templates: Path, mailings: Path, trusted_hosts: list[str] | None = None) -> Flask:
+    """`trusted_hosts`: host names the form may be reached by; None accepts any.
+
+    Limiting them blocks DNS rebinding, where a foreign website makes the browser
+    treat the form as part of that website.
+    """
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_MB * 1024 * 1024
+    app.config["TRUSTED_HOSTS"] = trusted_hosts
     mailings.mkdir(parents=True, exist_ok=True)
+
+    @app.before_request
+    def only_own_pages():
+        """Changes must come from the form's own pages, never from a foreign website (CSRF)."""
+        if request.method != "POST":
+            return None
+        site = request.headers.get("Sec-Fetch-Site")
+        origin = request.headers.get("Origin")
+        cross_site = site not in (None, "same-origin", "none") or (
+            origin is not None and origin.rstrip("/") != request.host_url.rstrip("/")
+        )
+        if cross_site:
+            return start_page(error="Diese Anfrage kam nicht vom Formular selbst und wurde abgelehnt.",
+                              status=403)
+        return None
 
     def start_page(error: str | None = None, name: str = "", status: int = 200):
         page = render_template(
@@ -183,7 +204,11 @@ def main(argv: list[str] | None = None) -> None:
     log.info("Templates: %s", templates.resolve())
     log.info("Mailings:  %s", mailings.resolve())
     log.info("Form: http://%s:%d", args.host, args.port)
-    create_app(templates, mailings).run(host=args.host, port=args.port)
+    # On this machine only, the form answers only to its local names. On other hosts
+    # the name users type is not known here, so it is not restricted.
+    local = args.host in ("127.0.0.1", "localhost")
+    trusted_hosts = ["127.0.0.1", "localhost"] if local else None
+    create_app(templates, mailings, trusted_hosts).run(host=args.host, port=args.port)
 
 
 def _folders(args: argparse.Namespace) -> tuple[Path, Path]:

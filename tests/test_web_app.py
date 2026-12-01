@@ -168,8 +168,8 @@ def started(monkeypatch):
         def run(self, host, port):
             calls.update(host=host, port=port)
 
-    def fake_create_app(templates, mailings):
-        calls.update(templates=templates, mailings=mailings)
+    def fake_create_app(templates, mailings, trusted_hosts):
+        calls.update(templates=templates, mailings=mailings, trusted_hosts=trusted_hosts)
         return FakeApp()
 
     monkeypatch.setattr(web_app, "create_app", fake_create_app)
@@ -180,7 +180,7 @@ def test_start_with_setup_folder(tmp_path, started):
     (tmp_path / "templates").mkdir()
     main(["--setup", str(tmp_path)])
     assert started == {"templates": tmp_path / "templates", "mailings": tmp_path / "mailings",
-                       "host": "127.0.0.1", "port": 8000}
+                       "trusted_hosts": ["127.0.0.1", "localhost"], "host": "127.0.0.1", "port": 8000}
 
 
 def test_single_folder_overrides_setup(tmp_path, started):
@@ -225,3 +225,33 @@ def test_live_check_of_a_missing_mailing_returns_json(client):
     response = client.post("/m/Gibt%20es%20nicht/placeholders",
                            json={"mode": "individual", "subject": "", "body": ""})
     assert response.status_code == 404 and "error" in response.json
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "https://evil.example"},
+    {"Sec-Fetch-Site": "cross-site"},
+])
+def test_requests_from_foreign_websites_are_rejected(client, folders, headers):
+    response = client.post("/", data={"template": "Kundentag", "name": "Fremd"}, headers=headers)
+    assert response.status_code == 403
+    assert "nicht vom Formular selbst" in text(response)
+    assert not (folders[1] / "Fremd").exists()
+
+
+def test_requests_from_the_own_page_are_accepted(client, folders):
+    headers = {"Origin": "http://localhost", "Sec-Fetch-Site": "same-origin"}
+    response = client.post("/", data={"template": "Kundentag", "name": "Eigen"}, headers=headers)
+    assert response.status_code == 302
+    assert (folders[1] / "Eigen").is_dir()
+
+
+def test_unknown_host_names_are_rejected(folders):
+    client = create_app(*folders, trusted_hosts=["127.0.0.1", "localhost"]).test_client()
+    assert client.get("/", headers={"Host": "localhost:8000"}).status_code == 200
+    assert client.get("/", headers={"Host": "rebind.evil.example"}).status_code == 400
+
+
+def test_network_start_does_not_restrict_host_names(tmp_path, started):
+    (tmp_path / "templates").mkdir()
+    main(["--setup", str(tmp_path), "--host", "0.0.0.0"])
+    assert started["trusted_hosts"] is None
