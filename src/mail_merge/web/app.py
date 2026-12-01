@@ -55,13 +55,21 @@ def create_app(templates: Path, mailings: Path) -> Flask:
             max_attachment_mb=m.MAX_ATTACHMENT_MB,
         ), status
 
-    @app.errorhandler(m.MailingError)
-    def unknown_mailing(exc: m.MailingError):
+    @app.errorhandler(m.UnknownMailing)
+    def unknown_mailing(exc: m.UnknownMailing):
         return start_page(error=str(exc), status=404)
+
+    @app.errorhandler(m.MailingError)
+    def mailing_error(exc: m.MailingError):
+        """Any other problem on a mailing page (e.g. a download that is gone): show it there."""
+        return edit_page(request.view_args["name"], error=str(exc), status=404)
 
     @app.errorhandler(413)
     def too_large(_exc):
-        return start_page(error=f"Die Datei ist zu groß (höchstens {MAX_REQUEST_MB} MB).", status=413)
+        error = f"Die Datei ist zu groß. Anhänge dürfen höchstens {m.MAX_ATTACHMENT_MB} MB groß sein."
+        if request.view_args and "name" in request.view_args:
+            return edit_page(request.view_args["name"], error=error, status=413)
+        return start_page(error=error, status=413)
 
     @app.get("/")
     def start():
@@ -139,7 +147,10 @@ def create_app(templates: Path, mailings: Path) -> Flask:
     @app.post("/m/<name>/placeholders")
     def live_check(name: str):
         data = request.get_json()
-        status = m.placeholder_status(mailings, name, data["mode"], data["subject"], data["body"])
+        try:
+            status = m.placeholder_status(mailings, name, data["mode"], data["subject"], data["body"])
+        except m.MailingError as exc:  # e.g. renamed in another tab; the page ignores it
+            return jsonify({"error": str(exc)}), 404
         return jsonify([{"name": p, "problem": problem} for p, problem in status])
 
     @app.get("/m/<name>/sample.xlsx")
@@ -147,9 +158,13 @@ def create_app(templates: Path, mailings: Path) -> Flask:
         return send_file(io.BytesIO(m.sample_list(mailings, name)), as_attachment=True,
                          download_name=f"Empfängerliste {name}.xlsx")
 
-    @app.get("/m/<name>/file/<which>")
-    def download(name: str, which: str):
-        return send_file(m.file_path(mailings, name, which), as_attachment=True)
+    @app.get("/m/<name>/list")
+    def download_list(name: str):
+        return send_file(m.list_path(mailings, name), as_attachment=True)
+
+    @app.get("/m/<name>/attachment")
+    def download_attachment(name: str):
+        return send_file(m.attachment_path(mailings, name), as_attachment=True)
 
     @app.get("/m/<name>/reports/<filename>")
     def report(name: str, filename: str):

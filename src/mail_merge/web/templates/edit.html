@@ -20,9 +20,7 @@
 </details>
 {{ message("title") }}
 <div class="note">Stand: {{ mailing.status }}</div>
-{% if mailing.text_changed_since_send %}
-<div class="note warn">In diesem Mailing wurde bereits eine frühere Fassung des Textes an {{ mailing.sent }} Empfänger gesendet.</div>
-{% endif %}
+{% if mailing.text_changed_note %}<div class="note warn">{{ mailing.text_changed_note }}</div>{% endif %}
 
 <form method="post" action="{{ url_for('edit_action', name=mailing.name) }}" enctype="multipart/form-data" id="form">
   <input type="hidden" id="dropAction">
@@ -35,9 +33,10 @@
     {% else %}
     <div class="file">
       <span>Aktuelle Empfängerliste ({{ mailing.list_rows }} Zeilen)</span>
-      <a href="{{ url_for('download', name=mailing.name, which='list') }}">herunterladen</a>
+      <a href="{{ url_for('download_list', name=mailing.name) }}">herunterladen</a>
     </div>
     {% endif %}
+    {% if mailing.list_error %}<div class="note err">{{ mailing.list_error }} Bitte eine korrigierte Empfängerliste hochladen.</div>{% endif %}
     <label class="dropzone" data-action="list">
       <input type="file" name="list" accept="{{ list_types | join(',') }}">
       {% if mailing.list_rows is none %}Ausgefüllte Empfängerliste{% else %}Neue Version{% endif %} hierher ziehen oder <b>auswählen</b><br>
@@ -98,12 +97,12 @@
       <label>Anhang (optional)</label>
       {% if mailing.attachment %}
       <div class="file">
-        {% if mailing.attachment_missing %}
-        <span><b>{{ mailing.attachment }}</b>: Die Datei fehlt im Ordner des Mailings. Bitte entfernen oder neu hochladen.</span>
+        {% if mailing.attachment_note %}
+        <span><b>{{ mailing.attachment }}</b>: {{ mailing.attachment_note }}</span>
         {% else %}
         <span><b>{{ mailing.attachment }}</b> ({{ mailing.attachment_mb | string | replace(".", ",") }} MB)</span>
         {% endif %}
-        <a href="{{ url_for('download', name=mailing.name, which='attachment') }}">herunterladen</a>
+        <a href="{{ url_for('download_attachment', name=mailing.name) }}">herunterladen</a>
         <button class="link" type="submit" name="action" value="remove_attachment">entfernen</button>
       </div>
       {% else %}
@@ -180,6 +179,7 @@ function liveCheck() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode: mode(), subject: subject.value, body: body.value }),
     });
+    if (!response.ok) return;  // e.g. renamed in another tab; the next page load shows it
     const used = await response.json();
     const target = document.getElementById("used");
     target.textContent = "Verwendet: ";

@@ -5,9 +5,7 @@
 {% set emails = result.summary.emails %}
 <a href="{{ url_for('edit', name=mailing.name) }}">← Zurück zum Bearbeiten</a>
 <h1>Prüfung: {{ mailing.name }}</h1>
-{% if mailing.text_changed_since_send %}
-<div class="note warn">In diesem Mailing wurde bereits eine frühere Fassung des Textes an {{ mailing.sent }} Empfänger gesendet.</div>
-{% endif %}
+{% if mailing.text_changed_note %}<div class="note warn">{{ mailing.text_changed_note }}</div>{% endif %}
 
 <div class="tiles" style="margin-top:12px">
   <div class="tile"><b>{{ counts.would_send }}</b><small>werden angeschrieben</small></div>

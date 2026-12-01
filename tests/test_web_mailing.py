@@ -103,7 +103,7 @@ def test_list_upload(mailings, kundentag):
     mailing = m.open_mailing(mailings, kundentag)
     assert mailing.list_rows == 7
     assert mailing.columns == ["E-Mail", "Name", "Firma"]
-    assert m.file_path(mailings, kundentag, "list").name == "recipients.xlsx"
+    assert m.list_path(mailings, kundentag).name == "recipients.xlsx"
 
 
 def test_wrong_list_type_is_rejected(mailings, kundentag):
@@ -193,11 +193,11 @@ def test_text_change_after_sending_is_noticed(mailings, kundentag, smtp_server):
     _use_test_server(mailings, kundentag, smtp_server.port)
     _, checked = m.dry_run(mailings, kundentag)
     m.send(mailings, kundentag, checked, _mailer(mailings, kundentag))
-    assert not m.open_mailing(mailings, kundentag).text_changed_since_send
+    assert m.open_mailing(mailings, kundentag).text_changed_note is None
 
     mailing = m.open_mailing(mailings, kundentag)
     m.save_mailing(mailings, kundentag, mailing.mode, mailing.subject, mailing.body + "\nNeu.")
-    assert m.open_mailing(mailings, kundentag).text_changed_since_send
+    assert "frühere Fassung" in m.open_mailing(mailings, kundentag).text_changed_note
 
 
 def test_rename(templates, mailings, kundentag):
@@ -222,7 +222,7 @@ def test_missing_attachment_file_is_reported_not_crashed(mailings, kundentag):
     m.save_attachment(mailings, kundentag, "agenda.pdf", (EXAMPLES / "agenda.pdf").read_bytes())
     (mailings / kundentag / "agenda.pdf").unlink()  # e.g. deleted by hand in the folder
     mailing = m.open_mailing(mailings, kundentag)
-    assert mailing.attachment == "agenda.pdf" and mailing.attachment_missing
+    assert mailing.attachment == "agenda.pdf" and mailing.attachment_note == m.ATTACHMENT_MISSING
     with pytest.raises(m.MailingError, match="fehlt im Ordner"):
         m.dry_run(mailings, kundentag)
 
@@ -235,3 +235,36 @@ def test_core_config_errors_become_mailing_errors(mailings, kundentag):
     path.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
     with pytest.raises(m.MailingError, match="Fehler in den Einstellungen oder Dateien"):
         m.dry_run(mailings, kundentag)
+
+
+def test_broken_xlsx_upload_is_rejected_and_leaves_nothing_behind(mailings, kundentag):
+    with pytest.raises(m.MailingError, match="password-protected"):
+        m.save_list(mailings, kundentag, "geschuetzt.xlsx", b"no zip, e.g. encrypted")
+    folder = mailings / kundentag
+    assert not (folder / "upload.xlsx").exists()
+    assert m.open_mailing(mailings, kundentag).list_rows == 7  # old list kept
+
+
+def test_unreadable_list_in_the_folder_keeps_the_mailing_usable(mailings, kundentag):
+    # e.g. someone renamed the email column while editing the list on the share
+    (mailings / kundentag / "recipients.xlsx").unlink()
+    (mailings / kundentag / "recipients.csv").write_text("Adresse\nx@example.com\n", encoding="utf-8")
+    mailing = m.open_mailing(mailings, kundentag)
+    assert mailing.list_rows is None and "keine Spalte" in mailing.list_error
+    assert m.placeholder_status(mailings, kundentag, "individual", "{Firma}", "") == []
+    with pytest.raises(m.MailingError, match="keine Spalte"):
+        m.dry_run(mailings, kundentag)
+
+
+def test_live_check_is_empty_without_a_list(templates, mailings):
+    m.create_mailing(templates, mailings, "Kundentag", "Ohne Liste")
+    assert m.placeholder_status(mailings, "Ohne Liste", "individual", "{Firma}", "") == []
+
+
+def test_no_second_send_or_rename_while_sending(mailings, kundentag, monkeypatch):
+    monkeypatch.setattr(m, "_busy", {str((mailings / kundentag).resolve()).lower()})
+    _, checked = m.dry_run(mailings, kundentag)
+    with pytest.raises(m.MailingError, match="bereits gesendet"):
+        m.send(mailings, kundentag, checked)
+    with pytest.raises(m.MailingError, match="gerade gesendet"):
+        m.rename_mailing(mailings, kundentag, "Anders")

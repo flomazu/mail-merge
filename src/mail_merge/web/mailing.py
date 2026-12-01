@@ -65,6 +65,9 @@ LIST_NAME = "recipients"  # stored as recipients.xlsx or recipients.csv
 SEND_LOG = "send_log.csv"
 REPORTS = "reports"
 GREETING_LINE = "{greeting}"
+# Notes shown in the form (edit and check page).
+ATTACHMENT_MISSING = "Die Datei fehlt im Ordner des Mailings. Bitte entfernen oder neu hochladen."
+TEXT_CHANGED = "In diesem Mailing wurde bereits eine frühere Fassung des Textes an {sent} Empfänger gesendet."
 RESERVED_FILES = {MAILING_FILE, TEXT_FILE, SEND_LOG, *(LIST_NAME + t for t in LIST_TYPES)}
 
 # Mailings that are sending right now; protects against a second send or a rename.
@@ -74,6 +77,10 @@ _busy_lock = threading.Lock()
 
 class MailingError(Exception):
     """A problem the user can fix. The message is shown in the form."""
+
+
+class UnknownMailing(MailingError):
+    """The mailing folder does not exist (any more)."""
 
 
 @dataclass
@@ -96,13 +103,14 @@ class Mailing:
     greeting_columns: list[str]  # columns the greeting pattern uses
     email_column: str
     sample_columns: list[str]  # columns of the sample list to download
-    list_rows: int | None  # None while no list is uploaded
+    list_rows: int | None  # None while no readable list is uploaded
+    list_error: str | None  # the list file exists but cannot be read
     columns: list[str]  # columns of the uploaded list
     attachment: str | None  # file name
-    attachment_missing: bool  # set in mailing.yaml, but the file is gone
+    attachment_note: str | None  # set when the file named in mailing.yaml is gone
     attachment_mb: float
     sent: int
-    text_changed_since_send: bool
+    text_changed_note: str | None  # set when the text differs from the last sent one
 
 
 # ---------- reading ----------
@@ -130,8 +138,13 @@ def open_mailing(mailings: Path, name: str) -> Mailing:
     raw = _read_yaml(folder / MAILING_FILE)
     mail = raw["mail"]
     body = _without_greeting(_read_text(folder / TEXT_FILE))
-    list_file = _list_file(folder)
-    columns, rows = _read_list(folder) if list_file else ([], None)
+    columns, rows, list_error = [], None, None
+    if _list_file(folder):
+        try:
+            columns, rows = _read_list(folder)
+        except MailingError as exc:  # e.g. the list was edited by hand on the share
+            list_error = str(exc)
+    sent = len(read_sent(folder / SEND_LOG))
     attachment = _attachment_path(folder, raw)
     attachment_exists = attachment is not None and attachment.is_file()
     return Mailing(
@@ -146,33 +159,32 @@ def open_mailing(mailings: Path, name: str) -> Mailing:
         email_column=raw["columns"]["email"],
         sample_columns=_sample_columns(raw, mail.get("subject", "") + "\n" + body),
         list_rows=rows,
+        list_error=list_error,
         columns=columns,
         attachment=attachment.name if attachment else None,
-        attachment_missing=attachment is not None and not attachment_exists,
+        attachment_note=ATTACHMENT_MISSING if attachment and not attachment_exists else None,
         attachment_mb=round(attachment.stat().st_size / 1024 / 1024, 1) if attachment_exists else 0,
-        sent=len(read_sent(folder / SEND_LOG)),
-        text_changed_since_send=_text_changed_since_send(folder),
+        sent=sent,
+        text_changed_note=TEXT_CHANGED.format(sent=sent) if _text_changed_since_send(folder) else None,
     )
 
 
-def file_path(mailings: Path, name: str, which: str) -> Path:
-    """Path of the mailing's recipient list ("list") or attachment ("attachment")."""
+def list_path(mailings: Path, name: str) -> Path:
+    """The mailing's recipient list, for download."""
+    return _existing(_list_file(_mailing_folder(mailings, name)))
+
+
+def attachment_path(mailings: Path, name: str) -> Path:
+    """The mailing's attachment, for download."""
     folder = _mailing_folder(mailings, name)
-    if which == "list":
-        path = _list_file(folder)
-    else:
-        path = _attachment_path(folder, _read_yaml(folder / MAILING_FILE))
-    if path is None or not path.is_file():
-        raise MailingError("Die Datei ist nicht vorhanden.")
-    return path
+    return _existing(_attachment_path(folder, _read_yaml(folder / MAILING_FILE)))
 
 
 def report_path(mailings: Path, name: str, filename: str) -> Path:
     """A file in the mailing's reports folder; only plain file names are accepted."""
-    path = _mailing_folder(mailings, name) / REPORTS / filename
-    if Path(filename).name != filename or not path.is_file():
+    if Path(filename).name != filename:
         raise MailingError("Die Datei ist nicht vorhanden.")
-    return path
+    return _existing(_mailing_folder(mailings, name) / REPORTS / filename)
 
 
 def preview(result: RunResult) -> dict[str, str] | None:
@@ -207,7 +219,7 @@ def _skip_text(row: RowResult) -> str:
     return texts.get(row.code, row.reason)
 
 
-def problem_texts(problems: dict[str, str]) -> dict[str, str]:
+def _problem_texts(problems: dict[str, str]) -> dict[str, str]:
     """German text for each reason returned by the core's placeholder rule."""
     reasons = {
         UNKNOWN_COLUMN: "keine Spalte mit diesem Namen in der Empfängerliste",
@@ -242,7 +254,10 @@ def placeholder_status(
     with its problem in German or None. Empty while no list is uploaded."""
     if not _list_file(_mailing_folder(mailings, name)):
         return []
-    problems = problem_texts(check_placeholders(mailings, name, mode, subject, body))
+    try:
+        problems = _problem_texts(check_placeholders(mailings, name, mode, subject, body))
+    except MailingError:  # unreadable list; the edit page shows why
+        return []
     used = placeholders(subject + "\n" + body) - {GREETING}
     return [(p, problems.get(p)) for p in sorted(used | set(problems))]
 
@@ -295,12 +310,11 @@ def save_list(mailings: Path, name: str, filename: str, data: bytes) -> list[str
     temporary.write_bytes(data)
     try:
         _read_list(folder, temporary)
-    except MailingError:
-        temporary.unlink()
-        raise
-    if old:
-        old.unlink()
-    temporary.replace(new)
+        if old:
+            old.unlink()
+        temporary.replace(new)
+    finally:
+        temporary.unlink(missing_ok=True)
     raw["input"]["file"] = new.name
     _write_yaml(folder / MAILING_FILE, raw)
 
@@ -368,7 +382,7 @@ def dry_run(mailings: Path, name: str) -> tuple[RunResult, str]:
     folder = _mailing_folder(mailings, name)
     _ready_to_run(mailings, name)
     result = _run(_config(folder))
-    return result, checksum(folder)
+    return result, _checksum(folder)
 
 
 def send(mailings: Path, name: str, checked: str, mailer: Mailer | None = None) -> RunResult:
@@ -378,17 +392,18 @@ def send(mailings: Path, name: str, checked: str, mailer: Mailer | None = None) 
     """
     folder = _mailing_folder(mailings, name)
     with _not_busy(folder, "Das Mailing wird bereits gesendet."):
-        if checksum(folder) != checked:
+        if _checksum(folder) != checked:
             raise MailingError("Das Mailing wurde nach der Prüfung geändert. Bitte erneut prüfen.")
         config = _config(folder)
+        # Read before sending: the text may be saved again while a long send runs.
+        sent_text = (folder / TEXT_FILE).read_bytes()
         result = _run(config, execute=True, mailer=mailer or smtp_mailer_from_env(config.smtp))
         # Keep the text that was sent next to its report, e.g. report_..._sent.txt.
-        report = Path(result.summary["report"])
-        (report.with_suffix(".txt")).write_bytes((folder / TEXT_FILE).read_bytes())
+        Path(result.summary["report"]).with_suffix(".txt").write_bytes(sent_text)
     return result
 
 
-def checksum(folder: Path) -> str:
+def _checksum(folder: Path) -> str:
     """Fingerprint of everything a run depends on: config, text, list and attachment."""
     raw = _read_yaml(folder / MAILING_FILE)
     files = [folder / MAILING_FILE, folder / TEXT_FILE, _list_file(folder), _attachment_path(folder, raw)]
@@ -408,15 +423,14 @@ def _ready_to_run(mailings: Path, name: str) -> None:
     English message (subject: config.load_config, attachment: compose.load_attachment).
     """
     mailing = open_mailing(mailings, name)
+    if mailing.list_error:
+        raise MailingError(mailing.list_error)
     if mailing.list_rows is None:
         raise MailingError("Bitte zuerst die Empfängerliste hochladen.")
     if not mailing.subject:
         raise MailingError("Bitte einen Betreff eingeben.")
-    if mailing.attachment_missing:
-        raise MailingError(
-            f"Der Anhang „{mailing.attachment}“ fehlt im Ordner des Mailings. "
-            "Bitte entfernen oder neu hochladen."
-        )
+    if mailing.attachment_note:
+        raise MailingError(f"Anhang „{mailing.attachment}“: {mailing.attachment_note}")
     problems = check_placeholders(mailings, name, mailing.mode, mailing.subject, mailing.body)
     if problems:
         raise MailingError(_problem_text(problems))
@@ -431,7 +445,7 @@ def _run(config: Config, **kwargs: Any) -> RunResult:
 
 
 def _problem_text(problems: dict[str, str]) -> str:
-    return "; ".join(f"{{{name}}}: {text}" for name, text in problem_texts(problems).items())
+    return "; ".join(f"{{{name}}}: {text}" for name, text in _problem_texts(problems).items())
 
 
 def _config(folder: Path) -> Config:
@@ -458,6 +472,12 @@ def _read_list(folder: Path, path: Path | None = None) -> tuple[list[str], int]:
     if email_column not in headers:
         raise MailingError(f"Die Empfängerliste hat keine Spalte „{email_column}“.")
     return headers, len(rows)
+
+
+def _existing(path: Path | None) -> Path:
+    if path is None or not path.is_file():
+        raise MailingError("Die Datei ist nicht vorhanden.")
+    return path
 
 
 def _attachment_path(folder: Path, raw: dict[str, Any]) -> Path | None:
@@ -514,7 +534,7 @@ def _valid_name(name: str) -> str:
 def _mailing_folder(mailings: Path, name: str) -> Path:
     folder = mailings / name
     if not (folder / MAILING_FILE).is_file():
-        raise MailingError(f"Das Mailing „{name}“ gibt es nicht.")
+        raise UnknownMailing(f"Das Mailing „{name}“ gibt es nicht.")
     return folder
 
 

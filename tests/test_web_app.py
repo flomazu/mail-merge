@@ -147,7 +147,9 @@ def test_rename(with_list):
 
 def test_downloads(with_list):
     assert with_list.get(f"{URL}/sample.xlsx").status_code == 200
-    assert with_list.get(f"{URL}/file/list").status_code == 200
+    assert with_list.get(f"{URL}/list").status_code == 200
+    response = with_list.get(f"{URL}/attachment")  # no attachment: message on the edit page
+    assert response.status_code == 404 and "nicht vorhanden" in text(response)
 
 
 def test_unknown_mailing_shows_the_start_page(client):
@@ -202,4 +204,24 @@ def test_missing_attachment_shows_a_message(with_list, folders):
     assert "Die Datei fehlt im Ordner des Mailings" in text(with_list.get(URL))
     response = with_list.post(URL, data=form(action="check"))
     assert response.status_code == 400
-    assert "Die Prüfung kann nicht durchgeführt werden: Der Anhang „agenda.pdf“ fehlt" in text(response)
+    assert "Die Prüfung kann nicht durchgeführt werden: Anhang „agenda.pdf“: Die Datei fehlt" in text(response)
+
+
+def test_broken_xlsx_upload_shows_a_message(with_list):
+    response = upload(with_list, "list", "geschuetzt.xlsx", b"not a workbook")
+    assert response.status_code == 400
+    assert "password-protected" in text(response)
+
+
+def test_too_large_upload_stays_on_the_edit_page(with_list, monkeypatch):
+    with_list.application.config["MAX_CONTENT_LENGTH"] = 100
+    response = upload(with_list, "attachment", "gross.pdf", b"x" * 200)
+    assert response.status_code == 413
+    assert "<h1>Kundentag 2026</h1>" in text(response)
+    assert "höchstens 10 MB" in text(response)
+
+
+def test_live_check_of_a_missing_mailing_returns_json(client):
+    response = client.post("/m/Gibt%20es%20nicht/placeholders",
+                           json={"mode": "individual", "subject": "", "body": ""})
+    assert response.status_code == 404 and "error" in response.json
