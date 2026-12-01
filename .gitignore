@@ -228,3 +228,6 @@ output_bcc/
 
 # Office lock files (file currently open in Excel/Word)
 ~$*
+
+# Web form: mailings created by `docker compose up` in the repo folder
+/mailings/
