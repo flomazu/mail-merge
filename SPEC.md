@@ -71,6 +71,7 @@ A browser form for end users on top of the same core (`run.run`); no second impl
 Optional extra `mail-merge[web]` (Flask), started with `mail-merge-web --templates <folder> --mailings <folder> [--host 127.0.0.1] [--port 8000]`.
 `--setup <folder>` is a shortcut for `<folder>/templates` and `<folder>/mailings`; `--templates` or `--mailings` given as well override that part.
 The form logs both folders it uses at start.
+Docker: target `web` in the same Dockerfile; `compose.yaml` runs it with both folders mounted and the port bound to 127.0.0.1.
 Credentials come from environment variables; a `.env` file only via `--env-file`.
 
 Two folders, which may lie in different places (e.g. templates where only the administrator has access, mailings on a share the end users can open):

@@ -15,7 +15,7 @@
       <div>
         <label for="name">Name des Mailings</label>
         <input type="text" id="name" name="name" value="{{ name }}" placeholder="z. B. Kundentag 2027">
-        <div class="hint">Nicht erlaubt: &lt; &gt; : " / \ | ? *</div>
+        <div class="hint">Nicht erlaubt: {{ forbidden_characters | join(" ") }}</div>
       </div>
     </div>
     {% for t in templates %}

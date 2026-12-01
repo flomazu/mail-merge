@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -9,6 +10,11 @@ from email.message import EmailMessage
 from mail_merge.config import SmtpSettings
 
 TIMEOUT_SECONDS = 30
+
+
+def smtp_mailer_from_env(settings: SmtpSettings) -> "SmtpMailer":
+    """SMTP mailer with the credentials from SMTP_USER and SMTP_PASSWORD (both optional)."""
+    return SmtpMailer(settings, os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASSWORD"))
 
 
 class SmtpMailer:

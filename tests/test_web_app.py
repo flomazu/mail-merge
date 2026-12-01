@@ -194,3 +194,12 @@ def test_start_needs_existing_folders(args, started):
     with pytest.raises(SystemExit) as exc:
         main(args)
     assert exc.value.code == 2
+
+
+def test_missing_attachment_shows_a_message(with_list, folders):
+    upload(with_list, "attachment", "agenda.pdf", (EXAMPLES / "agenda.pdf").read_bytes())
+    (folders[1] / NAME / "agenda.pdf").unlink()
+    assert "Die Datei fehlt im Ordner des Mailings" in text(with_list.get(URL))
+    response = with_list.post(URL, data=form(action="check"))
+    assert response.status_code == 400
+    assert "Die Prüfung kann nicht durchgeführt werden: Der Anhang „agenda.pdf“ fehlt" in text(response)

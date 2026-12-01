@@ -16,7 +16,7 @@
     <input type="text" name="new_name" value="{{ mailing.name }}" style="max-width:360px">
     <button class="btn secondary" type="submit">Umbenennen</button>
   </form>
-  <div class="hint">Nicht erlaubt: &lt; &gt; : " / \ | ? *</div>
+  <div class="hint">Nicht erlaubt: {{ forbidden_characters | join(" ") }}</div>
 </details>
 {{ message("title") }}
 <div class="note">Stand: {{ mailing.status }}</div>
@@ -88,7 +88,7 @@
             <div class="hint" style="margin-bottom:8px">Ein Klick fügt den Platzhalter an der Cursor-Position in Betreff oder Text ein.</div>
             {% for column in mailing.columns if column != mailing.email_column %}
             <button class="chip" type="button" data-placeholder="{{ '{' ~ column ~ '}' }}"><code>{{ '{' ~ column ~ '}' }}</code>
-              {% if '{' ~ column ~ '}' in mailing.greeting %}<span>wird auch für die Anrede verwendet</span>{% endif %}</button>
+              {% if column in mailing.greeting_columns %}<span>wird auch für die Anrede verwendet</span>{% endif %}</button>
             {% endfor %}
           </div>
           <div class="note warn placeholders-bcc" {% if mailing.mode != "bcc" %}hidden{% endif %}>Bei „Eine E-Mail an alle“ sind keine Platzhalter möglich, weder im Betreff noch im Text.</div>
@@ -98,7 +98,11 @@
       <label>Anhang (optional)</label>
       {% if mailing.attachment %}
       <div class="file">
+        {% if mailing.attachment_missing %}
+        <span><b>{{ mailing.attachment }}</b>: Die Datei fehlt im Ordner des Mailings. Bitte entfernen oder neu hochladen.</span>
+        {% else %}
         <span><b>{{ mailing.attachment }}</b> ({{ mailing.attachment_mb | string | replace(".", ",") }} MB)</span>
+        {% endif %}
         <a href="{{ url_for('download', name=mailing.name, which='attachment') }}">herunterladen</a>
         <button class="link" type="submit" name="action" value="remove_attachment">entfernen</button>
       </div>

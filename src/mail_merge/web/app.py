@@ -14,7 +14,6 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 
 from mail_merge.cli import load_env_file, setup_logging
-from mail_merge.template import GREETING, placeholders
 from mail_merge.web import mailing as m
 
 log = logging.getLogger(__name__)
@@ -36,6 +35,7 @@ def create_app(templates: Path, mailings: Path) -> Flask:
             mailings=m.list_mailings(mailings),
             error=error,
             name=name,
+            forbidden_characters=m.FORBIDDEN_CHARACTERS,
         )
         return page, status
 
@@ -45,22 +45,15 @@ def create_app(templates: Path, mailings: Path) -> Flask:
         return render_template(
             "edit.html",
             mailing=mailing,
-            used=placeholder_status(name, mailing.mode, mailing.subject, mailing.body),
+            used=m.placeholder_status(mailings, name, mailing.mode, mailing.subject, mailing.body),
             error=error,
             notice=notice,
             where=where,
+            forbidden_characters=m.FORBIDDEN_CHARACTERS,
             list_types=m.LIST_TYPES,
             attachment_types=m.ATTACHMENT_TYPES,
             max_attachment_mb=m.MAX_ATTACHMENT_MB,
         ), status
-
-    def placeholder_status(name: str, mode: str, subject: str, body: str) -> list[tuple[str, str | None]]:
-        """Each placeholder in use (plus those the greeting needs) with its problem, if any."""
-        if m.open_mailing(mailings, name).list_rows is None:
-            return []
-        problems = m.problem_texts(m.check_placeholders(mailings, name, mode, subject, body))
-        used = placeholders(subject + "\n" + body) - {GREETING}
-        return [(p, problems.get(p)) for p in sorted(used | set(problems))]
 
     @app.errorhandler(m.MailingError)
     def unknown_mailing(exc: m.MailingError):
@@ -121,7 +114,7 @@ def create_app(templates: Path, mailings: Path) -> Flask:
                     "check.html",
                     mailing=m.open_mailing(mailings, name),
                     result=result,
-                    skipped=[(r, m.skip_text(r)) for r in result.rows if r.status == "skipped"],
+                    skipped=m.skipped_rows(result),
                     preview=m.preview(result),
                     checked=checked,
                     report_name=Path(result.summary["report"]).name,
@@ -146,7 +139,7 @@ def create_app(templates: Path, mailings: Path) -> Flask:
     @app.post("/m/<name>/placeholders")
     def live_check(name: str):
         data = request.get_json()
-        status = placeholder_status(name, data["mode"], data["subject"], data["body"])
+        status = m.placeholder_status(mailings, name, data["mode"], data["subject"], data["body"])
         return jsonify([{"name": p, "problem": problem} for p, problem in status])
 
     @app.get("/m/<name>/sample.xlsx")

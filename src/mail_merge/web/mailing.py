@@ -18,7 +18,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import os
 import threading
 from dataclasses import dataclass, replace
 from email import policy
@@ -30,9 +29,16 @@ import yaml
 from openpyxl import Workbook
 
 from mail_merge.adapters.base import Mailer
-from mail_merge.adapters.smtp import SmtpMailer
+from mail_merge.adapters.smtp import smtp_mailer_from_env
 from mail_merge.config import MODES, Config, ConfigError, load_config, parse_input
-from mail_merge.precheck import DUPLICATE, EMPTY_EMAIL, INVALID_EMAIL, MISSING_VALUE, RowResult
+from mail_merge.precheck import (
+    DUPLICATE,
+    EMPTY_EMAIL,
+    INVALID_EMAIL,
+    MISSING_VALUE,
+    SKIPPED,
+    RowResult,
+)
 from mail_merge.reader import read_rows
 from mail_merge.run import RunResult, run
 from mail_merge.sendlog import read_sent
@@ -87,11 +93,13 @@ class Mailing:
     body: str  # without the greeting line
     greeting: str
     greeting_fallback: str
+    greeting_columns: list[str]  # columns the greeting pattern uses
     email_column: str
     sample_columns: list[str]  # columns of the sample list to download
     list_rows: int | None  # None while no list is uploaded
     columns: list[str]  # columns of the uploaded list
     attachment: str | None  # file name
+    attachment_missing: bool  # set in mailing.yaml, but the file is gone
     attachment_mb: float
     sent: int
     text_changed_since_send: bool
@@ -124,9 +132,8 @@ def open_mailing(mailings: Path, name: str) -> Mailing:
     body = _without_greeting(_read_text(folder / TEXT_FILE))
     list_file = _list_file(folder)
     columns, rows = _read_list(folder) if list_file else ([], None)
-    attachment = folder / mail["attachment"] if mail.get("attachment") else None
-    if attachment and not attachment.is_file():
-        attachment = None
+    attachment = _attachment_path(folder, raw)
+    attachment_exists = attachment is not None and attachment.is_file()
     return Mailing(
         name=name,
         status=_status(folder),
@@ -135,12 +142,14 @@ def open_mailing(mailings: Path, name: str) -> Mailing:
         body=body,
         greeting=mail.get("greeting", ""),
         greeting_fallback=mail.get("greeting_fallback", ""),
+        greeting_columns=sorted(placeholders(mail.get("greeting", ""))),
         email_column=raw["columns"]["email"],
         sample_columns=_sample_columns(raw, mail.get("subject", "") + "\n" + body),
         list_rows=rows,
         columns=columns,
         attachment=attachment.name if attachment else None,
-        attachment_mb=round(attachment.stat().st_size / 1024 / 1024, 1) if attachment else 0,
+        attachment_missing=attachment is not None and not attachment_exists,
+        attachment_mb=round(attachment.stat().st_size / 1024 / 1024, 1) if attachment_exists else 0,
         sent=len(read_sent(folder / SEND_LOG)),
         text_changed_since_send=_text_changed_since_send(folder),
     )
@@ -152,8 +161,7 @@ def file_path(mailings: Path, name: str, which: str) -> Path:
     if which == "list":
         path = _list_file(folder)
     else:
-        attachment = _read_yaml(folder / MAILING_FILE)["mail"].get("attachment")
-        path = folder / attachment if attachment else None
+        path = _attachment_path(folder, _read_yaml(folder / MAILING_FILE))
     if path is None or not path.is_file():
         raise MailingError("Die Datei ist nicht vorhanden.")
     return path
@@ -184,8 +192,12 @@ def preview(result: RunResult) -> dict[str, str] | None:
     }
 
 
-def skip_text(row: RowResult) -> str:
-    """German text for why the core skipped a row (the report keeps the English one)."""
+def skipped_rows(result: RunResult) -> list[tuple[RowResult, str]]:
+    """Rows the core skipped, each with the reason in German (the report keeps English)."""
+    return [(row, _skip_text(row)) for row in result.rows if row.status == SKIPPED]
+
+
+def _skip_text(row: RowResult) -> str:
     texts = {
         EMPTY_EMAIL: "E-Mail-Adresse fehlt",
         INVALID_EMAIL: "ungültige E-Mail-Adresse",
@@ -216,11 +228,23 @@ def sample_list(mailings: Path, name: str) -> bytes:
 
 
 def check_placeholders(mailings: Path, name: str, mode: str, subject: str, body: str) -> dict[str, str]:
-    """Live check for the form: placeholders that cannot be filled, with the reason."""
+    """Placeholders that cannot be filled with the current list, mapped to the core's reason code."""
     folder = _mailing_folder(mailings, name)
     mail = _read_yaml(folder / MAILING_FILE)["mail"]
     columns = _read_list(folder)[0] if _list_file(folder) else []
     return placeholder_problems(subject + "\n" + body, columns, mode, mail.get("greeting", ""))
+
+
+def placeholder_status(
+    mailings: Path, name: str, mode: str, subject: str, body: str
+) -> list[tuple[str, str | None]]:
+    """For the live check: each placeholder in use, plus those the greeting needs,
+    with its problem in German or None. Empty while no list is uploaded."""
+    if not _list_file(_mailing_folder(mailings, name)):
+        return []
+    problems = problem_texts(check_placeholders(mailings, name, mode, subject, body))
+    used = placeholders(subject + "\n" + body) - {GREETING}
+    return [(p, problems.get(p)) for p in sorted(used | set(problems))]
 
 
 # ---------- changing ----------
@@ -280,11 +304,10 @@ def save_list(mailings: Path, name: str, filename: str, data: bytes) -> list[str
     raw["input"]["file"] = new.name
     _write_yaml(folder / MAILING_FILE, raw)
 
-    mailing = open_mailing(mailings, name)
-    if mailing.mode == "bcc":
-        return []
-    text = mailing.subject + "\n" + mailing.body
-    return sorted(placeholder_problems(text, mailing.columns, "individual", mailing.greeting))
+    mail = raw["mail"]
+    body = _without_greeting(_read_text(folder / TEXT_FILE))
+    problems = check_placeholders(mailings, name, mail.get("mode", "individual"), mail.get("subject", ""), body)
+    return sorted(p for p, reason in problems.items() if reason == UNKNOWN_COLUMN)
 
 
 def save_attachment(mailings: Path, name: str, filename: str, data: bytes) -> None:
@@ -313,9 +336,10 @@ def save_attachment(mailings: Path, name: str, filename: str, data: bytes) -> No
 def remove_attachment(mailings: Path, name: str) -> None:
     folder = _mailing_folder(mailings, name)
     raw = _read_yaml(folder / MAILING_FILE)
-    attachment = raw["mail"].pop("attachment", None)
+    attachment = _attachment_path(folder, raw)
     if attachment:
-        (folder / attachment).unlink(missing_ok=True)
+        attachment.unlink(missing_ok=True)
+        del raw["mail"]["attachment"]
         _write_yaml(folder / MAILING_FILE, raw)
 
 
@@ -343,7 +367,7 @@ def dry_run(mailings: Path, name: str) -> tuple[RunResult, str]:
     """Run the check. Returns the result and a checksum that send() requires."""
     folder = _mailing_folder(mailings, name)
     _ready_to_run(mailings, name)
-    result = run(_config(folder))
+    result = _run(_config(folder))
     return result, checksum(folder)
 
 
@@ -357,9 +381,7 @@ def send(mailings: Path, name: str, checked: str, mailer: Mailer | None = None) 
         if checksum(folder) != checked:
             raise MailingError("Das Mailing wurde nach der Prüfung geändert. Bitte erneut prüfen.")
         config = _config(folder)
-        if mailer is None:
-            mailer = SmtpMailer(config.smtp, os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASSWORD"))
-        result = run(config, execute=True, mailer=mailer)
+        result = _run(config, execute=True, mailer=mailer or smtp_mailer_from_env(config.smtp))
         # Keep the text that was sent next to its report, e.g. report_..._sent.txt.
         report = Path(result.summary["report"])
         (report.with_suffix(".txt")).write_bytes((folder / TEXT_FILE).read_bytes())
@@ -369,9 +391,7 @@ def send(mailings: Path, name: str, checked: str, mailer: Mailer | None = None) 
 def checksum(folder: Path) -> str:
     """Fingerprint of everything a run depends on: config, text, list and attachment."""
     raw = _read_yaml(folder / MAILING_FILE)
-    files = [folder / MAILING_FILE, folder / TEXT_FILE, _list_file(folder)]
-    if raw["mail"].get("attachment"):
-        files.append(folder / raw["mail"]["attachment"])
+    files = [folder / MAILING_FILE, folder / TEXT_FILE, _list_file(folder), _attachment_path(folder, raw)]
     digest = hashlib.sha256()
     for path in files:
         if path and path.is_file():
@@ -382,15 +402,32 @@ def checksum(folder: Path) -> str:
 # ---------- helpers ----------
 
 def _ready_to_run(mailings: Path, name: str) -> None:
-    """German messages for the problems a user can cause; the core checks the rest."""
+    """German messages for the problems a user can cause in the form.
+
+    These are not extra rules: the core checks the same and would abort with an
+    English message (subject: config.load_config, attachment: compose.load_attachment).
+    """
     mailing = open_mailing(mailings, name)
     if mailing.list_rows is None:
         raise MailingError("Bitte zuerst die Empfängerliste hochladen.")
     if not mailing.subject:
         raise MailingError("Bitte einen Betreff eingeben.")
+    if mailing.attachment_missing:
+        raise MailingError(
+            f"Der Anhang „{mailing.attachment}“ fehlt im Ordner des Mailings. "
+            "Bitte entfernen oder neu hochladen."
+        )
     problems = check_placeholders(mailings, name, mailing.mode, mailing.subject, mailing.body)
     if problems:
         raise MailingError(_problem_text(problems))
+
+
+def _run(config: Config, **kwargs: Any) -> RunResult:
+    """run() with every config error turned into a message for the form."""
+    try:
+        return run(config, **kwargs)
+    except ConfigError as exc:
+        raise MailingError(f"Fehler in den Einstellungen oder Dateien des Mailings: {exc}") from exc
 
 
 def _problem_text(problems: dict[str, str]) -> str:
@@ -421,6 +458,12 @@ def _read_list(folder: Path, path: Path | None = None) -> tuple[list[str], int]:
     if email_column not in headers:
         raise MailingError(f"Die Empfängerliste hat keine Spalte „{email_column}“.")
     return headers, len(rows)
+
+
+def _attachment_path(folder: Path, raw: dict[str, Any]) -> Path | None:
+    """Where the attachment named in mailing.yaml lives; None if none is set."""
+    attachment = raw["mail"].get("attachment")
+    return folder / attachment if attachment else None
 
 
 def _list_file(folder: Path) -> Path | None:

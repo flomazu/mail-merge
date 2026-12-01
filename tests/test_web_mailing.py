@@ -216,3 +216,22 @@ def test_mailing_yaml_runs_with_the_cli(mailings, kundentag):
     config = load_config(mailings / kundentag / "mailing.yaml")
     assert config.input.file.name == "recipients.xlsx"
     assert config.mail.template.read_text(encoding="utf-8").startswith("{greeting}")
+
+
+def test_missing_attachment_file_is_reported_not_crashed(mailings, kundentag):
+    m.save_attachment(mailings, kundentag, "agenda.pdf", (EXAMPLES / "agenda.pdf").read_bytes())
+    (mailings / kundentag / "agenda.pdf").unlink()  # e.g. deleted by hand in the folder
+    mailing = m.open_mailing(mailings, kundentag)
+    assert mailing.attachment == "agenda.pdf" and mailing.attachment_missing
+    with pytest.raises(m.MailingError, match="fehlt im Ordner"):
+        m.dry_run(mailings, kundentag)
+
+
+def test_core_config_errors_become_mailing_errors(mailings, kundentag):
+    """Whatever the core rejects while running ends up as a message, never as a crash."""
+    path = mailings / kundentag / "mailing.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["mail"]["template"] = "fehlt.txt"
+    path.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(m.MailingError, match="Fehler in den Einstellungen oder Dateien"):
+        m.dry_run(mailings, kundentag)
