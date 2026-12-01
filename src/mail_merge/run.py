@@ -16,7 +16,7 @@ from mail_merge.precheck import OK, SKIPPED, RowResult, precheck
 from mail_merge.reader import read_rows
 from mail_merge.report import counts, report_path, write_report
 from mail_merge.sendlog import append_sent, read_sent
-from mail_merge.template import GREETING, load_template, placeholders
+from mail_merge.template import GREETING, load_template, placeholder_problems, placeholders
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ SHOW_FIRST = 5
 class RunResult:
     summary: dict[str, Any]
     exit_code: int
+    rows: list[RowResult]  # every row with status and reason, as in the report
 
 
 def run(config: Config, execute: bool = False, mailer: Mailer | None = None) -> RunResult:
@@ -85,35 +86,33 @@ def run(config: Config, execute: bool = False, mailer: Mailer | None = None) -> 
         "send_log": str(config.send_log),
         "exit_code": exit_code,
     }
-    return RunResult(summary, exit_code)
+    return RunResult(summary, exit_code, results)
 
 
 def _required_columns(config: Config, headers: list[str], body: str) -> set[str]:
     """Columns that must have a value in every row. Raises ConfigError on mismatches."""
-    used = placeholders(config.mail.subject) | placeholders(body)
-    columns = used - {GREETING}
+    text = config.mail.subject + "\n" + body
     if config.email_column not in headers:
         raise ConfigError(
             f"Email column '{config.email_column}' not found. Columns: {', '.join(headers)}"
         )
+    problems = placeholder_problems(text, headers, config.mail.mode, config.mail.greeting)
     if config.mail.mode == "bcc":
-        if columns:
+        if problems:
             raise ConfigError(
                 "In bcc mode all recipients get the same email, so only {greeting} can be "
-                f"used. Remove these placeholders: {', '.join(sorted(columns))}"
+                f"used. Remove these placeholders: {', '.join(sorted(problems))}"
             )
         return set()
 
-    greeting_columns = placeholders(config.mail.greeting)
-    if GREETING in greeting_columns:
+    if GREETING in placeholders(config.mail.greeting):
         raise ConfigError("mail.greeting must not contain {greeting} itself.")
-    unknown = (columns | greeting_columns) - set(headers)
-    if unknown:
+    if problems:
         raise ConfigError(
-            f"Placeholders without a matching column: {', '.join(sorted(unknown))}. "
+            f"Placeholders without a matching column: {', '.join(sorted(problems))}. "
             f"Columns: {', '.join(headers)}"
         )
-    return columns
+    return placeholders(text) - {GREETING}
 
 
 def _send(drafts: list[Draft], mailer: Mailer, send_log: Path, pause: float) -> None:

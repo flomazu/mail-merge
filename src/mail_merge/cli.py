@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from mail_merge import __version__
-from mail_merge.adapters.smtp import SmtpMailer
+from mail_merge.adapters.smtp import smtp_mailer_from_env
 from mail_merge.config import MODES, ConfigError, load_config
 from mail_merge.run import SCHEMA_VERSION, run
 
@@ -23,7 +23,7 @@ log = logging.getLogger("mail_merge")
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    _setup_logging()
+    setup_logging()
     load_env_file(Path(args.env_file))
 
     try:
@@ -31,11 +31,7 @@ def main(argv: list[str] | None = None) -> int:
             args.config,
             {"input_file": args.input, "output_dir": args.output_dir, "mode": args.mode},
         )
-        mailer = None
-        if args.execute:
-            mailer = SmtpMailer(
-                config.smtp, os.environ.get("SMTP_USER"), os.environ.get("SMTP_PASSWORD")
-            )
+        mailer = smtp_mailer_from_env(config.smtp) if args.execute else None
         result = run(config, execute=args.execute, mailer=mailer)
         summary, code = result.summary, result.exit_code
     except ConfigError as exc:
@@ -73,7 +69,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _setup_logging() -> None:
+def setup_logging() -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(levelname)-7s %(message)s"))
     root = logging.getLogger("mail_merge")

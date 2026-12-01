@@ -9,8 +9,10 @@ import csv
 import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
 from mail_merge.config import ConfigError, InputSettings
 
@@ -54,7 +56,14 @@ def read_rows(settings: InputSettings) -> tuple[list[str], list[Row]]:
 
 
 def _read_xlsx(path: Path, sheet: str | None) -> list[tuple]:
-    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+    except (BadZipFile, InvalidFileException) as exc:
+        # A password-protected or damaged workbook, or an old .xls renamed to .xlsx.
+        raise ConfigError(
+            f"Could not read {path.name} as an Excel workbook. It may be password-protected, "
+            "damaged or an old .xls file; save it again as .xlsx without a password."
+        ) from exc
     try:
         if sheet:
             if sheet not in workbook.sheetnames:

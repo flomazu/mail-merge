@@ -1,0 +1,29 @@
+# Mailing template for the web form: a normal mail-merge config without
+# input file and attachment (both come from the form). text.txt starts
+# without the {greeting} line; the form adds it.
+
+input:
+  header_row: 1
+  csv_delimiter: ";"
+  encoding: utf-8-sig
+
+columns:
+  email: E-Mail
+
+mail:
+  mode: bcc
+  subject: "Neuigkeiten aus dem Juni"
+  template: text.txt
+  greeting: "Guten Tag {Name},"
+  greeting_fallback: "Sehr geehrte Damen und Herren,"
+
+smtp:
+  host: localhost
+  port: 1025
+  security: none
+  from_address: info@example.com
+  from_name: Beispiel GmbH
+  pause_seconds: 0.5
+
+output_dir: reports
+send_log: send_log.csv

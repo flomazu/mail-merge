@@ -1,0 +1,21 @@
+# Web form with Docker Compose: `docker compose up`, then open http://localhost:8000.
+# Adjust the two folders on the left of each volume to your setup.
+
+services:
+  web:
+    build:
+      context: .
+      target: web
+    image: mail-merge-web
+    # 127.0.0.1: only this machine can open the form. To offer it in a trusted
+    # internal network, use "8000:8000" instead (no login, no HTTPS).
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./examples/web/templates:/templates:ro   # mailing templates, read only
+      - ./mailings:/mailings                     # created mailings, reports, send logs
+    # Credentials are passed through from the environment of `docker compose up`,
+    # never written into this file.
+    environment:
+      - SMTP_USER
+      - SMTP_PASSWORD

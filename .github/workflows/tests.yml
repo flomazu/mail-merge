@@ -33,3 +33,21 @@ jobs:
           code=$?
           echo "exit code: $code"
           test "$code" -eq 1
+
+  docker-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build web image
+        run: docker build --target web -t mail-merge-web .
+      - name: Start the form with the example templates and check the start page
+        run: |
+          docker run -d --name web -p 8000:8000 \
+            -v "$PWD/examples/web/templates:/templates:ro" \
+            --tmpfs /mailings:uid=1000 mail-merge-web
+          for i in $(seq 1 20); do
+            curl -sf http://localhost:8000/ > page.html && break
+            sleep 1
+          done
+          docker logs web
+          grep -q 'option value="Kundentag"' page.html

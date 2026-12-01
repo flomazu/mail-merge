@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Prüfung: {{ mailing.name }} – Serienmail{% endblock %}
+{% block content %}
+{% set counts = result.summary.counts %}
+{% set emails = result.summary.emails %}
+<a href="{{ url_for('edit', name=mailing.name) }}">← Zurück zum Bearbeiten</a>
+<h1>Prüfung: {{ mailing.name }}</h1>
+{% if mailing.text_changed_note %}<div class="note warn">{{ mailing.text_changed_note }}</div>{% endif %}
+
+<div class="tiles" style="margin-top:12px">
+  <div class="tile"><b>{{ counts.would_send }}</b><small>werden angeschrieben</small></div>
+  <div class="tile"><b>{{ counts.skipped }}</b><small>übersprungen</small></div>
+  <div class="tile"><b>{{ counts.already_sent }}</b><small>bereits gesendet</small></div>
+  <div class="tile"><b>{{ emails }}</b><small>E-Mails</small></div>
+</div>
+
+{% if skipped %}
+<div class="card" style="margin-top:16px">
+  <h2>Übersprungene Zeilen</h2>
+  <table>
+    <tr><th>Zeile</th><th>E-Mail</th><th>Grund</th></tr>
+    {% for r, reason in skipped %}<tr><td>{{ r.row }}</td><td>{{ r.email }}</td><td>{{ reason }}</td></tr>{% endfor %}
+  </table>
+  <div class="hint">Zum Korrigieren: zurück zum Bearbeiten, Empfängerliste herunterladen, ändern, neu hochladen.</div>
+</div>
+{% endif %}
+
+{% if preview %}
+<div class="card">
+  <h2>Vorschau der ersten E-Mail</h2>
+  <div class="mail">
+    <div class="head">
+      <b>An:</b> {{ preview.to }}<br>
+      <b>Betreff:</b> {{ preview.subject }}<br>
+      <b>Anhang:</b> {{ preview.attachment or "–" }}
+    </div>
+    <pre>{{ preview.body }}</pre>
+  </div>
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('send', name=mailing.name) }}" class="actions"
+      onsubmit="this.querySelector('button').disabled = true">
+  <input type="hidden" name="checked" value="{{ checked }}">
+  {% if emails %}
+  <button class="btn" type="submit">Freigeben und {{ emails }} E-Mail{{ "s" if emails > 1 }} senden</button>
+  {% else %}
+  <button class="btn" type="submit" disabled>Nichts zu senden</button>
+  {% endif %}
+  <a class="btn secondary" href="{{ url_for('report', name=mailing.name, filename=report_name) }}">Report herunterladen</a>
+</form>
+{% endblock %}

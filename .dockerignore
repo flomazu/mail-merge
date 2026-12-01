@@ -7,3 +7,5 @@
 *.egg-info
 tests
 examples
+mailings
+mock

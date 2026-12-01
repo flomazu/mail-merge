@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}{{ mailing.name }} – Serienmail{% endblock %}
+{% macro message(place) %}
+  {% if where == place %}
+    {% if error %}<div class="note err">{{ error }}</div>{% endif %}
+    {% if notice %}<div class="note ok">{{ notice }}</div>{% endif %}
+  {% endif %}
+{% endmacro %}
+{% block content %}
+<a href="{{ url_for('start') }}">← Alle Mailings</a>
+<h1>{{ mailing.name }}</h1>
+<details>
+  <summary>Umbenennen</summary>
+  <form method="post" action="{{ url_for('edit_action', name=mailing.name) }}" class="actions">
+    <input type="hidden" name="action" value="rename">
+    <input type="text" name="new_name" value="{{ mailing.name }}" style="max-width:360px">
+    <button class="btn secondary" type="submit">Umbenennen</button>
+  </form>
+  <div class="hint">Nicht erlaubt: {{ forbidden_characters | join(" ") }}</div>
+</details>
+{{ message("title") }}
+<div class="note">Stand: {{ mailing.status }}</div>
+{% if mailing.text_changed_note %}<div class="note warn">{{ mailing.text_changed_note }}</div>{% endif %}
+
+<form method="post" action="{{ url_for('edit_action', name=mailing.name) }}" enctype="multipart/form-data" id="form">
+  <input type="hidden" id="dropAction">
+
+  <div class="card" style="margin-top:20px">
+    <h2>1. Empfängerliste</h2>
+    {% if mailing.list_rows is none %}
+    <a class="btn secondary" href="{{ url_for('sample', name=mailing.name) }}">Muster-Empfängerliste herunterladen (Excel)</a>
+    <div class="hint">Spalten: {{ mailing.sample_columns | join(", ") }}. Diese Spalten bitte behalten. Sie können weitere ergänzen, z. B. Abteilung. Jede Spalte können Sie unten in Schritt 2 (Text) als Platzhalter verwenden.</div>
+    {% else %}
+    <div class="file">
+      <span>Aktuelle Empfängerliste ({{ mailing.list_rows }} Zeilen)</span>
+      <a href="{{ url_for('download_list', name=mailing.name) }}">herunterladen</a>
+    </div>
+    {% endif %}
+    {% if mailing.list_error %}<div class="note err">{{ mailing.list_error }} Bitte eine korrigierte Empfängerliste hochladen.</div>{% endif %}
+    <label class="dropzone" data-action="list">
+      <input type="file" name="list" accept="{{ list_types | join(',') }}">
+      {% if mailing.list_rows is none %}Ausgefüllte Empfängerliste{% else %}Neue Version{% endif %} hierher ziehen oder <b>auswählen</b><br>
+      <span class="hint">Excel (.xlsx) oder CSV</span>
+    </label>
+    {{ message("list") }}
+  </div>
+
+  <div class="card">
+    <h2>2. Text</h2>
+    <fieldset {% if mailing.list_rows is none %}disabled{% endif %}>
+      {% if mailing.list_rows is none %}
+      <div class="note warn">Bitte zuerst die Empfängerliste hochladen. Danach sehen Sie hier, welche Platzhalter Sie verwenden können.</div>
+      {% endif %}
+
+      <label>Versandart</label>
+      <label class="choice"><input type="radio" name="mode" value="individual" {% if mailing.mode != "bcc" %}checked{% endif %}>
+        <span><b>Einzeln:</b> Jede Person erhält eine individuelle E-Mail. Platzhalter in Betreff und Text sind möglich.</span></label>
+      <label class="choice"><input type="radio" name="mode" value="bcc" {% if mailing.mode == "bcc" %}checked{% endif %}>
+        <span><b>Eine E-Mail an alle (BCC):</b> Alle Personen erhalten dieselbe E-Mail. Platzhalter in Betreff und Text sind daher nicht möglich.</span></label>
+
+      <label for="subject">Betreff</label>
+      <input type="text" id="subject" name="subject" value="{{ mailing.subject }}">
+
+      <label for="body">Text</label>
+      <div class="editor">
+        <div>
+          <div class="box">
+            <div class="greeting-individual" {% if mailing.mode == "bcc" %}hidden{% endif %}>
+              <b>Anrede (automatisch):</b> <span class="mono">{{ mailing.greeting }}</span>
+              <div class="hint">Fehlt ein Name in der Empfängerliste, wird automatisch „{{ mailing.greeting_fallback }}“ verwendet.</div>
+            </div>
+            <div class="greeting-bcc" {% if mailing.mode != "bcc" %}hidden{% endif %}>
+              <b>Anrede (automatisch):</b> <span class="mono">{{ mailing.greeting_fallback }}</span>
+              <div class="hint">Bei einer E-Mail an alle gibt es keine persönliche Anrede.</div>
+            </div>
+          </div>
+          <textarea id="body" name="body" style="margin-top:8px">{{ mailing.body }}</textarea>
+          <div class="hint" id="used">
+            {% if mailing.list_rows is not none %}Verwendet:
+              {% for p, problem in used %}<span class="tag {{ 'bad' if problem else 'ok' }}">{{ '{' ~ p ~ '}' }} {{ '✗ ' ~ problem if problem else '✓' }}</span>{% else %}keine Platzhalter{% endfor %}
+            {% endif %}
+          </div>
+        </div>
+        <div class="box">
+          <b style="font-size:14px">Platzhalter aus Ihrer Empfängerliste</b>
+          <div class="placeholders-individual" {% if mailing.mode == "bcc" %}hidden{% endif %}>
+            <div class="hint" style="margin-bottom:8px">Ein Klick fügt den Platzhalter an der Cursor-Position in Betreff oder Text ein.</div>
+            {% for column in mailing.columns if column != mailing.email_column %}
+            <button class="chip" type="button" data-placeholder="{{ '{' ~ column ~ '}' }}"><code>{{ '{' ~ column ~ '}' }}</code>
+              {% if column in mailing.greeting_columns %}<span>wird auch für die Anrede verwendet</span>{% endif %}</button>
+            {% endfor %}
+          </div>
+          <div class="note warn placeholders-bcc" {% if mailing.mode != "bcc" %}hidden{% endif %}>Bei „Eine E-Mail an alle“ sind keine Platzhalter möglich, weder im Betreff noch im Text.</div>
+        </div>
+      </div>
+
+      <label>Anhang (optional)</label>
+      {% if mailing.attachment %}
+      <div class="file">
+        {% if mailing.attachment_note %}
+        <span><b>{{ mailing.attachment }}</b>: {{ mailing.attachment_note }}</span>
+        {% else %}
+        <span><b>{{ mailing.attachment }}</b> ({{ mailing.attachment_mb | string | replace(".", ",") }} MB)</span>
+        {% endif %}
+        <a href="{{ url_for('download_attachment', name=mailing.name) }}">herunterladen</a>
+        <button class="link" type="submit" name="action" value="remove_attachment">entfernen</button>
+      </div>
+      {% else %}
+      <label class="dropzone" data-action="attachment">
+        <input type="file" name="attachment" accept="{{ attachment_types | join(',') }}">
+        Datei hierher ziehen oder <b>auswählen</b><br>
+        <span class="hint">{{ attachment_types | join(", ") }} · höchstens {{ max_attachment_mb }} MB</span>
+      </label>
+      {% endif %}
+      {{ message("attachment") }}
+    </fieldset>
+  </div>
+
+  {{ message("actions") }}
+  <div class="actions">
+    <button class="btn secondary" type="submit" name="action" value="save">Speichern</button>
+    <button class="btn" type="submit" name="action" value="check" {% if mailing.list_rows is none %}disabled{% endif %}>Prüfen</button>
+  </div>
+</form>
+
+<script>
+// UI only: drop zones, inserting placeholders, asking the app for the live check.
+const form = document.getElementById("form");
+
+function submitWith(action) {
+  const field = document.getElementById("dropAction");
+  field.name = "action";
+  field.value = action;
+  form.submit();
+}
+
+document.querySelectorAll(".dropzone").forEach((zone) => {
+  const input = zone.querySelector("input");
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    input.files = e.dataTransfer.files;
+    submitWith(zone.dataset.action);
+  });
+  input.addEventListener("change", () => submitWith(zone.dataset.action));
+});
+
+const subject = document.getElementById("subject");
+const body = document.getElementById("body");
+let lastFocused = body;
+[subject, body].forEach((field) => field.addEventListener("focus", () => (lastFocused = field)));
+
+document.querySelectorAll(".chip").forEach((chip) => chip.addEventListener("click", () => {
+  const text = chip.dataset.placeholder;
+  const start = lastFocused.selectionStart, end = lastFocused.selectionEnd;
+  lastFocused.value = lastFocused.value.slice(0, start) + text + lastFocused.value.slice(end);
+  lastFocused.focus();
+  lastFocused.selectionStart = lastFocused.selectionEnd = start + text.length;
+  liveCheck();
+}));
+
+function mode() { return form.querySelector("input[name=mode]:checked").value; }
+
+function showMode() {
+  const bcc = mode() === "bcc";
+  document.querySelector(".greeting-individual").hidden = bcc;
+  document.querySelector(".greeting-bcc").hidden = !bcc;
+  document.querySelector(".placeholders-individual").hidden = bcc;
+  document.querySelector(".placeholders-bcc").hidden = !bcc;
+}
+
+let timer;
+function liveCheck() {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const response = await fetch("{{ url_for('live_check', name=mailing.name) }}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: mode(), subject: subject.value, body: body.value }),
+    });
+    if (!response.ok) return;  // e.g. renamed in another tab; the next page load shows it
+    const used = await response.json();
+    const target = document.getElementById("used");
+    target.textContent = "Verwendet: ";
+    if (!used.length) target.append("keine Platzhalter");
+    used.forEach(({ name, problem }) => {
+      const tag = document.createElement("span");
+      tag.className = "tag " + (problem ? "bad" : "ok");
+      tag.textContent = `{${name}} ` + (problem ? "✗ " + problem : "✓");
+      target.append(tag);
+    });
+  }, 300);
+}
+
+{% if mailing.list_rows is not none %}
+[subject, body].forEach((field) => field.addEventListener("input", liveCheck));
+form.querySelectorAll("input[name=mode]").forEach((radio) => radio.addEventListener("change", () => { showMode(); liveCheck(); }));
+{% endif %}
+</script>
+{% endblock %}

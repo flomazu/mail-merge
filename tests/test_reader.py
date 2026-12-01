@@ -44,3 +44,11 @@ def test_unknown_sheet(workdir):
 def test_unsupported_file_type(workdir):
     with pytest.raises(ConfigError, match="Unsupported"):
         read_rows(settings(workdir / "template.txt"))
+
+
+def test_unreadable_xlsx_is_a_config_error(tmp_path):
+    """Password-protected, damaged or renamed .xls files: a clear message, no crash."""
+    path = tmp_path / "geschuetzt.xlsx"
+    path.write_bytes(b"not a zip file")
+    with pytest.raises(ConfigError, match="password-protected"):
+        read_rows(settings(path))
